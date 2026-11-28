@@ -592,7 +592,9 @@ object HostChannel {
     private fun advertise(ctx: Context, port: Int, name: String) {
         unadvertise(ctx)
         val info = NsdServiceInfo().apply {
-            serviceName = "$name on ${Build.MODEL}"
+            // The name the owner gave the TV ("Gabriel's Fire TV"), so two TVs tell apart.
+            serviceName = Settings.Global.getString(ctx.contentResolver, "device_name")
+                ?.trim()?.takeIf { it.isNotEmpty() } ?: "$name on ${Build.MODEL}"
             serviceType = "_ilonatv._tcp"
             setPort(port)
             setAttribute("v", "1")

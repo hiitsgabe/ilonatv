@@ -734,7 +734,7 @@ void main() {
     expect(tvs.all.where((e) => e.token != null), isEmpty);
   });
 
-  testWidgets('another app in front without Launcher mode: a calm note, and '
+  testWidgets('another app in front without Launcher mode: no note, and '
       'Explore waits for Ilona TV', (t) async {
     await open(t);
     client.events$.add(
@@ -747,7 +747,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.text(t0('otherAppInFront')), findsOneWidget);
+    expect(find.byType(Strip), findsNothing);
     await t.tap(find.text(t0('tabExplore')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('pad')), findsOneWidget);
@@ -759,7 +759,7 @@ void main() {
     client.endNow = true;
     await client.events$.close();
     await t.pumpAndSettle();
-    expect(find.text("Can't reach Ilona TV"), findsOneWidget);
+    expect(find.text("Can't reach Box"), findsOneWidget);
     final before = client.eventCalls;
     await t.pump(const Duration(seconds: 16));
     expect(client.eventCalls, before + 1);
@@ -790,7 +790,7 @@ void main() {
     client.keyResult = const Unreachable('x');
     await t.tap(find.byKey(const Key('key-back')));
     await t.pumpAndSettle();
-    expect(find.text("Can't reach Ilona TV"), findsOneWidget);
+    expect(find.text("Can't reach Box"), findsOneWidget);
     expect(find.text(t0('retry')), findsOneWidget);
   });
 
@@ -896,7 +896,7 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await t.pump(const Duration(seconds: 3));
     }
-    expect(find.text("Can't reach Ilona TV"), findsOneWidget);
+    expect(find.text("Can't reach Box"), findsOneWidget);
     expect(client.infoCalls, 3);
   });
 
@@ -964,11 +964,11 @@ void main() {
     client.keyResult = const Unreachable('x');
     await t.tap(find.byKey(const Key('key-back')));
     await t.pumpAndSettle();
-    expect(find.text("Can't reach Ilona TV"), findsOneWidget);
+    expect(find.text("Can't reach Box"), findsOneWidget);
     client.keyResult = const Ok(null);
     await t.tap(find.byKey(const Key('key-back')));
     await t.pumpAndSettle();
-    expect(find.text("Can't reach Ilona TV"), findsNothing);
+    expect(find.text("Can't reach Box"), findsNothing);
   });
 
   testWidgets('Back and Home are labelled in the language', (t) async {

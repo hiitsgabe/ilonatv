@@ -452,17 +452,28 @@ void main() {
 
   test('open an input is 400 and opens nothing', () async {
     await _setUp();
-    for (final type in ['input', 'game']) {
-      final (status, _) = await _call(
-        'POST',
-        '/api/open',
-        body: {
-          'item': {..._item, 'type': type},
-        },
-      );
-      expect(status, 400);
-    }
+    final (status, _) = await _call(
+      'POST',
+      '/api/open',
+      body: {
+        'item': {..._item, 'type': 'input'},
+      },
+    );
+    expect(status, 400);
     expect(_host, isEmpty);
+  });
+
+  test('open a game goes to openItem, not a 400', () async {
+    await _setUp();
+    final (status, body) = await _call(
+      'POST',
+      '/api/open',
+      body: {
+        'item': {..._item, 'type': 'game'},
+      },
+    );
+    expect(status, 200);
+    expect(body, {'opened': false});
   });
 
   test('open with a malformed item is 400', () async {

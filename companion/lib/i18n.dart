@@ -111,9 +111,6 @@ const _strings = {
     'vibration': 'Vibration',
     'whichTv': 'Control which TV?',
     'forgetTv': 'Forget this TV',
-    'otherAppInFront': 'Another app is in front on the TV. The remote works; Explore comes back when Ilona TV opens.',
-    'otherAppInFrontLauncher':
-        'Another app is in front on the TV. The remote still works.',
     'cantReachHint': 'Check the TV is on and on the same Wi-Fi.',
     'swipeHint': 'Swipe to move · tap for OK',
     'dpad': 'Arrows and OK',
@@ -323,9 +320,6 @@ const _strings = {
     'vibration': 'Vibração',
     'whichTv': 'Controlar qual TV?',
     'forgetTv': 'Esquecer esta TV',
-    'otherAppInFront': 'Outro app está na frente na TV. O controle funciona; Explorar volta quando o Ilona TV abrir.',
-    'otherAppInFrontLauncher':
-        'Outro app está na frente na TV. O controle continua funcionando.',
     'cantReachHint': 'Confira se a TV está ligada e no mesmo Wi-Fi.',
     'swipeHint': 'Deslize para mover · toque para OK',
     'dpad': 'Setas e OK',

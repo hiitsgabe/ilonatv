@@ -150,7 +150,7 @@ void main() {
       tvs.startDiscovery();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(tvs.all.single.host, '10.0.0.5');
-      expect(tvs.all.single.label, 'Ilona TV');
+      expect(tvs.all.single.label, 'X');
       tvs.stopDiscovery();
       expect(tvs.all, isEmpty);
       expect(calls, isEmpty);

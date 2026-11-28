@@ -154,8 +154,8 @@ void main() {
     expect(find.text('Alien'), findsOneWidget);
   });
 
-  testWidgets('a game shows both teams and the score, live, and opens '
-      'nothing', (t) async {
+  testWidgets('a game shows both teams and the score, live, and opens on '
+      'the TV', (t) async {
     await start(t);
     await t.scrollUntilVisible(
       find.text('Galo x Cruzeiro'),
@@ -170,9 +170,11 @@ void main() {
     expect(find.text('CRU'), findsOneWidget);
     expect(find.text('2 – 1'), findsOneWidget);
     expect(find.text('LIVE'), findsOneWidget);
-    await t.tap(find.text('Galo x Cruzeiro'));
+    await t.tap(find.text('2 – 1'));
     await t.pumpAndSettle();
-    expect(find.text('Watch on Ilona TV on Box'), findsNothing);
+    await t.tap(find.byKey(const Key('watch')));
+    await t.pumpAndSettle();
+    expect(client.opened.single['game'], isA<Map>());
   });
 
   testWidgets('watch opens the same item map, closes the sheet and goes back '
@@ -181,11 +183,11 @@ void main() {
     await t.tap(find.text('Alien'));
     await t.pumpAndSettle();
     expect(find.text('About Alien'), findsOneWidget);
-    expect(find.text('Watch on Ilona TV'), findsOneWidget);
+    expect(find.text('Watch on Box'), findsOneWidget);
     await t.tap(find.byKey(const Key('watch')));
     await t.pumpAndSettle();
     expect(client.opened.single, item('Alien'));
-    expect(find.text('Opening on Ilona TV'), findsOneWidget);
+    expect(find.text('Opening on Box'), findsOneWidget);
     expect(find.text('About Alien'), findsNothing);
     expect(find.byKey(const Key('pad')), findsOneWidget);
   });

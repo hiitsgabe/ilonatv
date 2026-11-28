@@ -47,8 +47,7 @@ class Poster extends StatelessWidget {
     return SizedBox(
       width: width,
       child: GestureDetector(
-        // A game opens nothing from the phone; the TV refuses it.
-        onTap: game is Map ? null : onTap,
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -175,7 +174,15 @@ class _TitleSheetState extends State<TitleSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (image != null)
+            if (i['game'] is Map)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: GameArt(i['game'] as Map),
+                ),
+              )
+            else if (image != null)
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
                 child: AspectRatio(

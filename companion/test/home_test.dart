@@ -166,7 +166,7 @@ void main() {
     await t.pump();
     expect(find.text(t0('online')), findsOneWidget);
     expect(find.text(t0('foundHere')), findsOneWidget);
-    expect(find.text('Ilona TV'), findsOneWidget);
+    expect(find.text('Office'), findsOneWidget);
     expect(find.text(t0('pairNow')), findsOneWidget);
     expect(find.text('10.0.0.5'), findsNothing, reason: 'no raw IPs');
     expect(find.text(t0('installOnTv')), findsOneWidget);

@@ -459,13 +459,6 @@ class _RemotePageState extends State<RemotePage> {
         action: TextButton(onPressed: _keyboard, child: Text(t('type'))),
       );
     }
-    if (i != null && !i.inFront) {
-      return Strip(
-        kind: StripKind.info,
-        icon: Icons.info_outline,
-        text: t(_exploreOk ? 'otherAppInFrontLauncher' : 'otherAppInFront'),
-      );
-    }
     return null;
   }
 

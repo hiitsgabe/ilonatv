@@ -24,11 +24,9 @@ class Tv {
   String? token;
   bool found;
 
-  // The service name is "Ilona TV on <model>"; the model is a detail for the list.
-  String get label {
-    final i = name.lastIndexOf(' on ');
-    return i > 0 ? name.substring(0, i) : name;
-  }
+  // The TV's own name, or "Ilona TV on <model>" when it has none.
+  String get label =>
+      name.startsWith('Ilona TV on ') ? name.substring(12) : name;
 
   Map<String, Object?> toJson() => {
     'host': host,
@@ -257,6 +255,10 @@ class Tvs extends ChangeNotifier {
     if (p != null) {
       p.port = port;
       p.found = true;
+      if (p.name != name) {
+        p.name = name;
+        _save().ignore();
+      }
     }
     notifyListeners();
   }
