@@ -5,7 +5,7 @@ import android.os.Looper
 import dadb.AdbKeyPair
 import dadb.AdbShellStream
 import dadb.Dadb
-import dadb.InstallResult
+import dadb.SyncResult
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -43,12 +43,7 @@ class Adb(private val dir: File) {
                 key(call.argument<Int>("code")!!)
                 null
             }
-            "install" -> off(result) {
-                when (val r = live().install(File(call.argument<String>("path")!!))) {
-                    InstallResult.Success -> "ok"
-                    is InstallResult.Failure -> mapOf("error" to r.reason)
-                }
-            }
+            "install" -> off(result) { install(File(call.argument<String>("path")!!)) }
             "close" -> { close(); result.success(null) }
             else -> result.notImplemented()
         }
@@ -155,6 +150,16 @@ class Adb(private val dir: File) {
                 }
             }
         }
+    }
+
+    // Push, then pm install: dadb's streamed `cmd package install` never returns on Fire OS 7 (AFTTI43).
+    private fun install(apk: File): Any {
+        val d = live()
+        val remote = "/data/local/tmp/ilonatv.apk"
+        val pushed = d.push(apk, remote)
+        if (pushed is SyncResult.Failure) return mapOf("error" to "push failed: ${pushed.reason}")
+        val out = d.shell("pm install -r $remote; rm -f $remote").allOutput.trim()
+        return if (out.startsWith("Success")) "ok" else mapOf("error" to out)
     }
 
     private fun live() = dadb ?: throw IOException("not connected")
