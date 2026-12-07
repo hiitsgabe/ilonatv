@@ -188,9 +188,9 @@ class Settings extends ChangeNotifier {
   // stored.
   String tmdbKey = '';
 
-  /// Where films and series come from: `tmdb`, `justwatch`, or empty when
-  /// never chosen, which is JustWatch without a TMDB key, so a home set up
-  /// before the choice shows titles rather than nothing.
+  /// Where films and series come from: `tmdb`, `justwatch`, `cinemeta`, or
+  /// empty when never chosen, which is JustWatch without a TMDB key, so a
+  /// home set up before the choice shows titles rather than nothing.
   String titleSource = '';
 
   /// [titleSource], or for one never chosen TMDB with a key, else JustWatch.

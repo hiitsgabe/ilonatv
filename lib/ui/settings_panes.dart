@@ -807,11 +807,11 @@ class AccountsPane extends StatelessWidget {
           ),
         SettingsRow(
           title: t('wizTmdb'),
-          value: s.justWatch
-              ? 'JustWatch'
-              : s.tmdbKey.isEmpty
-              ? 'TMDB · ${t('noKey')}'
-              : 'TMDB',
+          value: switch (s.source) {
+            'justwatch' => 'JustWatch',
+            'cinemeta' => 'Cinemeta',
+            _ => s.tmdbKey.isEmpty ? 'TMDB · ${t('noKey')}' : 'TMDB',
+          },
           chevron: true,
           onPressed: () => _open(
             context,
@@ -862,8 +862,9 @@ class GeminiPane extends StatelessWidget {
 }
 
 /// Where films and series come from: TMDB with a key, the better, or
-/// JustWatch alone, said plainly to be worse. Under TMDB, its key and
-/// [withTmdb] (the wizard's phone hint and guide).
+/// JustWatch or Cinemeta alone, each said plainly to be worse and how. Under
+/// TMDB, its key and [withTmdb] (the wizard's phone hint and guide). A
+/// switch keeps the key, for a way back.
 class TitleSourcePane extends StatelessWidget {
   final Settings settings;
   final TmdbSource tmdb;
@@ -884,24 +885,28 @@ class TitleSourcePane extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: settings,
     builder: (context, _) {
-      final jw = settings.justWatch;
+      final source = settings.source;
       return settingsGroups([
         SettingsGroup(
-          footer: t(jw ? 'sourceJustWatchNote' : 'sourceTmdbNote'),
+          footer: t(switch (source) {
+            'justwatch' => 'sourceJustWatchNote',
+            'cinemeta' => 'sourceCinemetaNote',
+            _ => 'sourceTmdbNote',
+          }),
           children: [
-            SettingsRow(
-              title: t('sourceTmdb'),
-              valueIcon: jw ? null : Icons.check,
-              onPressed: () => _set('tmdb'),
-            ),
-            SettingsRow(
-              title: t('sourceJustWatch'),
-              valueIcon: jw ? Icons.check : null,
-              onPressed: () => _set('justwatch'),
-            ),
+            for (final (id, label) in [
+              ('tmdb', 'sourceTmdb'),
+              ('justwatch', 'sourceJustWatch'),
+              ('cinemeta', 'sourceCinemeta'),
+            ])
+              SettingsRow(
+                title: t(label),
+                valueIcon: source == id ? Icons.check : null,
+                onPressed: () => _set(id),
+              ),
           ],
         ),
-        if (!jw) ...[TmdbPane(settings, tmdb), ...withTmdb],
+        if (source == 'tmdb') ...[TmdbPane(settings, tmdb), ...withTmdb],
       ]);
     },
   );

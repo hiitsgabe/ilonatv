@@ -376,13 +376,13 @@ class JustWatchTitles extends TitleClient {
   final JustWatchClient _jw;
   Future<(Map<int, String>, Map<int, String>)>? _names;
 
-  // Kept for the client's life, a failure only until the next ask.
+  // Kept for the client's life; on a failure none, asked again next time:
+  // a row's genre then reads empty, and the row still comes.
   Future<(Map<int, String>, Map<int, String>)> _genreNames() =>
-      _names ??= _jw.genreNames(language)
-        ..catchError((Object _) {
-          _names = null;
-          return (<int, String>{}, <int, String>{});
-        }).ignore();
+      _names ??= _jw.genreNames(language).catchError((Object _) {
+        _names = null;
+        return (<int, String>{}, <int, String>{});
+      });
 
   @override
   Future<Map<int, String>> genres(MediaType type) async {

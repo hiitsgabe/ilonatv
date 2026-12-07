@@ -266,6 +266,9 @@ void main() {
       (await SharedPreferences.getInstance()).getString('titleSource'),
       'justwatch',
     );
+    await _press(tester, t('sourceCinemeta'));
+    expect(find.text(t('tmdbKey')), findsNothing);
+    expect(find.text(t('sourceCinemetaNote')), findsOneWidget);
     await _press(tester, t('sourceTmdb'));
     expect(find.text(t('tmdbKey')), findsOneWidget);
     expect(find.text(t('sourceTmdbNote')), findsOneWidget);

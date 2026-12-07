@@ -10,7 +10,8 @@ List<T> inTurns<T>(List<List<T>> lists) => [
 ];
 
 /// Where films and series are asked about: TMDB with a key ([TmdbClient]), or
-/// JustWatch alone ([JustWatchTitles]). A client is made for one refresh.
+/// JustWatch ([JustWatchTitles]) or Cinemeta ([CinemetaTitles]) alone. A
+/// client is made for one refresh.
 abstract class TitleClient {
   /// The names of the genres by TMDB's ids, for films or for series.
   Future<Map<int, String>> genres(MediaType type);

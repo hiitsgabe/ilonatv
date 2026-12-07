@@ -5,10 +5,12 @@ import 'package:flutter/foundation.dart';
 import '../net.dart';
 import '../settings.dart';
 import '../store.dart';
+import 'cinemeta.dart';
 import 'justwatch.dart';
 import 'titles.dart';
 import 'media.dart';
 
+export 'cinemeta.dart' show CinemetaTitles;
 export 'justwatch.dart' show Genre, JustWatchTitles, WatchProvider;
 export 'titles.dart' show TitleClient, inTurns;
 
@@ -426,7 +428,7 @@ class TmdbSource extends ChangeNotifier {
 
   /// Where the rows come from: the country and, per kind, [_from].
   String get _rowsNow =>
-      '${settings.justWatch ? 'justwatch/' : ''}${settings.country}/'
+      '$_cacheSource${settings.country}/'
       '${_from(MediaType.movie)}/${_from(MediaType.series)}';
 
   /// Who the rows are asked of: the TMDB key, or the source without one;
@@ -446,6 +448,8 @@ class TmdbSource extends ChangeNotifier {
   /// `|`-joined (JustWatch's charts of those), or '' with none mapped
   /// (TMDB's trending).
   String _from(MediaType type) {
+    // Cinemeta knows no services, and its own ranking is the rows already.
+    if (!_servicesKnown) return '';
     final provider = type == MediaType.movie
         ? settings.movieProvider
         : settings.seriesProvider;
@@ -511,7 +515,7 @@ class TmdbSource extends ChangeNotifier {
   Future<Map<String, dynamic>>? _providerEntries;
 
   String _rowKey(MediaType type, int? service, String? genre) =>
-      '${settings.justWatch ? 'justwatch|' : ''}$region|${settings.tmdbLanguage}|${_kind(type)}|'
+      '$_cacheSource$region|${settings.tmdbLanguage}|${_kind(type)}|'
       '${service ?? _from(type)}|${genre ?? ''}';
 
   /// The JustWatch short names of the services a row of [type] is asked
@@ -626,7 +630,7 @@ class TmdbSource extends ChangeNotifier {
         if (!age.isNegative && age < _every) return;
       }
     } catch (_) {}
-    if (!canAsk) return;
+    if (!canAsk || !_servicesKnown) return;
     // The service's JustWatch name comes with the list; a service the
     // region's list no longer has gets no row (the home shows All). A genre
     // alone needs no service.
@@ -769,19 +773,23 @@ class TmdbSource extends ChangeNotifier {
       final tvGenres = await client.genres(MediaType.series);
       // JustWatch's part is a filter and the first fold, not a row: without
       // it the rows still refresh, and what it gave last stays.
-      try {
-        newProviders = await _justWatch.services(region);
-        newGenres = await _justWatch.genres(settings.language);
-        newPopular = await _asTmdb(
-          client,
-          await _justWatch.popular(
-            region,
-            settings.language,
-            movieGenres,
-            tvGenres,
-          ),
-        );
-      } catch (_) {}
+      if (!_servicesKnown) {
+        (newProviders, newGenres, newPopular) = (const [], const [], const []);
+      } else {
+        try {
+          newProviders = await _justWatch.services(region);
+          newGenres = await _justWatch.genres(settings.language);
+          newPopular = await _asTmdb(
+            client,
+            await _justWatch.popular(
+              region,
+              settings.language,
+              movieGenres,
+              tvGenres,
+            ),
+          );
+        } catch (_) {}
+      }
       final today = DateTime.now();
       final known = newProviders ?? providers;
       newMovies = await _row(
@@ -916,17 +924,7 @@ class TmdbSource extends ChangeNotifier {
   ) async {
     final List<String> ids;
     try {
-      final kind = type == MediaType.movie ? 'movie' : 'series';
-      final json = await _fetch(
-        Uri.parse('https://v3-cinemeta.strem.io/catalog/$kind/top.json'),
-      );
-      ids = [
-        for (final m in json['metas'] as List)
-          if (m['id'] case final String id when id.startsWith('tt'))
-            if (m['released'] case final String date
-                when date.isNotEmpty && date.compareTo(_day(today)) <= 0)
-              id,
-      ].take(20).toList();
+      ids = await CinemetaTitles(_fetch).topIds(type, today);
     } catch (_) {
       return otherwise();
     }
@@ -1020,9 +1018,13 @@ class TmdbSource extends ChangeNotifier {
       TmdbClient(key, 'en-US', fetch: _fetch).genres(MediaType.movie);
 
   /// A client for the source, the key and the language in Settings now.
-  TitleClient get client => settings.justWatch
-      ? JustWatchTitles(settings.country, settings.language, _post)
-      : TmdbClient(settings.tmdbKey, settings.tmdbLanguage, fetch: _fetch);
+  TitleClient get client => switch (settings.source) {
+    'justwatch' => JustWatchTitles(settings.country, settings.language, _post),
+    'cinemeta' => CinemetaTitles(_fetch),
+    _ => TmdbClient(settings.tmdbKey, settings.tmdbLanguage, fetch: _fetch),
+  };
+
+  bool get _servicesKnown => settings.source != 'cinemeta';
 
   /// Refreshes at once, if due, and then every 6 hours. Safe to call again.
   void start() {
