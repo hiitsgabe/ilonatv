@@ -26,6 +26,14 @@ class Pairing extends ChangeNotifier {
   String get code => _code;
   String get secret => settings.companionSecret;
 
+  /// The server certificate's pin, for the QR; empty until it is made.
+  String get pin => _pin;
+  String _pin = '';
+  set pin(String v) {
+    _pin = v;
+    notifyListeners();
+  }
+
   bool get codeOffered => _offered;
 
   void offerCode() => _offered = true;
@@ -91,6 +99,14 @@ class Pairing extends ChangeNotifier {
   Future<void> remove(String token) async {
     settings.companionDevices.remove(token);
     // A photo of the QR would otherwise pair the removed phone again.
+    settings.companionSecret = randomHex(_random);
+    await settings.save();
+    notifyListeners();
+  }
+
+  /// Every phone pairs again, and no QR seen before pairs any.
+  Future<void> forgetAll() async {
+    settings.companionDevices.clear();
     settings.companionSecret = randomHex(_random);
     await settings.save();
     notifyListeners();

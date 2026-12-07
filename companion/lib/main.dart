@@ -66,7 +66,8 @@ class CompanionApp extends StatelessWidget {
             : null,
         home: HomePage(
           tvs: tvs,
-          clientFor: (tv) => TvClient(tv.host, port: tv.port, token: tv.token),
+          clientFor: (tv) =>
+              TvClient(tv.host, port: tv.port, token: tv.token, pin: tv.pin),
           updates: updates,
         ),
       ),

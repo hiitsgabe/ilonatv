@@ -14,6 +14,7 @@ dependencies:
   ilonatv_protocol:
     path: packages/ilonatv_protocol
   qr: ^4.0.1
+  basic_utils: ^5.8.2
 
 dev_dependencies:
   flutter_test:

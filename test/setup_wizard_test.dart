@@ -98,7 +98,7 @@ late Pairing _pairing;
 
 Future<Settings> _app(WidgetTester tester, Map<String, Object> prefs) async {
   final (s, sources) = await _setUp(tester, prefs);
-  _pairing = Pairing(s);
+  _pairing = (Pairing(s)..pin = 'f' * 64);
   await tester.pumpWidget(
     IlonaTvApp(s, sources, MemStore(), pairing: _pairing),
   );
@@ -381,7 +381,9 @@ void main() {
       'tiles': jsonEncode(tiles),
     });
     await tester.pumpWidget(
-      MaterialApp(home: SettingsScreen(s, sources, pairing: Pairing(s))),
+      MaterialApp(
+        home: SettingsScreen(s, sources, pairing: (Pairing(s)..pin = 'f' * 64)),
+      ),
     );
     await tester.pumpAndSettle();
     await _press(tester, 'About');
@@ -414,7 +416,7 @@ void main() {
       {},
       tmdbRoutes: {'genre/movie/list': 'tmdb_genres_movie.json'},
     );
-    final pairing = Pairing(s);
+    final pairing = (Pairing(s)..pin = 'f' * 64);
     await tester.pumpWidget(
       IlonaTvApp(s, sources, MemStore(), pairing: pairing),
     );
@@ -488,7 +490,7 @@ void main() {
   ) async {
     final (s, sources) = await _setUp(tester, {});
     await tester.pumpWidget(
-      IlonaTvApp(s, sources, MemStore(), pairing: Pairing(s)),
+      IlonaTvApp(s, sources, MemStore(), pairing: (Pairing(s)..pin = 'f' * 64)),
     );
     await tester.pumpAndSettle();
     await _press(tester, 'Continue');
@@ -525,7 +527,7 @@ void main() {
       tmdbRoutes: {'genre/movie/list': 'tmdb_genres_movie.json'},
     );
     await tester.pumpWidget(
-      IlonaTvApp(s, sources, MemStore(), pairing: Pairing(s)),
+      IlonaTvApp(s, sources, MemStore(), pairing: (Pairing(s)..pin = 'f' * 64)),
     );
     await tester.pumpAndSettle();
     await _press(tester, 'Continue');

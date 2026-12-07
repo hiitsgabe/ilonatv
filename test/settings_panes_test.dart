@@ -264,7 +264,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<QrCode>(find.byType(QrCode)).data,
-      startsWith('http://10.0.0.7:8642/#s='),
+      startsWith('https://10.0.0.7:8642/#s='),
     );
   });
 
@@ -420,7 +420,9 @@ Future<Settings> _screen(WidgetTester tester) async {
       );
   final (s, sources) = await _pane(tester);
   await tester.pumpWidget(
-    MaterialApp(home: SettingsScreen(s, sources, pairing: Pairing(s))),
+    MaterialApp(
+      home: SettingsScreen(s, sources, pairing: (Pairing(s)..pin = 'f' * 64)),
+    ),
   );
   await tester.pumpAndSettle();
   return s;

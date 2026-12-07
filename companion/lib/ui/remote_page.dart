@@ -201,6 +201,8 @@ class _RemotePageState extends State<RemotePage> {
     switch (r) {
       case Unpaired():
         await _forgotten();
+      case Unreachable(why: 'pin'):
+        _certChanged();
       case Ok(:final value):
         if (++_fails >= 3) return _down();
         setState(() {
@@ -263,11 +265,30 @@ class _RemotePageState extends State<RemotePage> {
     if (nav.mounted) nav.popUntil((r) => r.isFirst);
   }
 
+  // The TV answers with another certificate than the pinned one, as after a
+  // reset: pairing again, in this card's place, is the way back.
+  void _certChanged() {
+    final f = widget.clientFor;
+    if (f == null) return _down();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => PairPage(
+          tvs: widget.tvs,
+          clientFor: f,
+          host: widget.tv.host,
+          replacing: widget.tv,
+        ),
+      ),
+    );
+  }
+
   Future<void> _handle(TvResult r) async {
     if (!mounted) return;
     switch (r) {
       case Unpaired():
         await _forgotten();
+      case Unreachable(why: 'pin'):
+        _certChanged();
       case NotInFront(:final launcherMode):
         setState(() => _notInFront = launcherMode);
       case Unreachable():
@@ -393,25 +414,7 @@ class _RemotePageState extends State<RemotePage> {
     );
     if (!mounted || r == null) return;
     if (r == DeviceChoice.forget) {
-      final sure = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(t('forgetAsk').replaceAll('{name}', widget.tv.label)),
-          content: Text(t('forgetWhy')),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(c).pop(false),
-              child: Text(t('cancel')),
-            ),
-            TextButton(
-              key: const Key('forgetYes'),
-              onPressed: () => Navigator.of(c).pop(true),
-              child: Text(t('forget')),
-            ),
-          ],
-        ),
-      );
-      if (sure != true || !mounted) return;
+      if (!await confirmForget(context, widget.tv) || !mounted) return;
       await widget.tvs.forget(widget.tv.host);
       if (nav.mounted) nav.popUntil((r) => r.isFirst);
     } else if (r == DeviceChoice.add && clientFor != null) {
@@ -423,14 +426,21 @@ class _RemotePageState extends State<RemotePage> {
     } else if (r is Tv && r.host != widget.tv.host && clientFor != null) {
       nav.pushReplacement(
         MaterialPageRoute(
-          builder: (_) => RemotePage(
-            tv: r,
-            client: clientFor(r),
-            tvs: widget.tvs,
-            updates: widget.updates,
-            onUpdate: widget.onUpdate,
-            clientFor: clientFor,
-          ),
+          builder: (_) => r.pairedBeforeHttps
+              ? PairPage(
+                  tvs: widget.tvs,
+                  clientFor: clientFor,
+                  host: r.host,
+                  replacing: r,
+                )
+              : RemotePage(
+                  tv: r,
+                  client: clientFor(r),
+                  tvs: widget.tvs,
+                  updates: widget.updates,
+                  onUpdate: widget.onUpdate,
+                  clientFor: clientFor,
+                ),
         ),
       );
     }

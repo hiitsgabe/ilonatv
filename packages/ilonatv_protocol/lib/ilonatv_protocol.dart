@@ -21,6 +21,10 @@ enum SetupStep { welcome, location, tmdb, titles, videos, stremio, sports, home,
 // "Are you the TV this token is from?" without the token leaving the phone, so
 // a device that only claims the TV's name learns nothing: the phone names the
 // token by its hash, the TV signs the phone's nonce with it.
+// The TV's certificate is its own, made on the TV: the companion keeps its
+// hash from pairing and talks to nothing else.
+String certPin(List<int> der) => sha256.convert(der).toString();
+
 String tokenId(String token) => sha256.convert(utf8.encode(token)).toString();
 
 String tokenProof(String token, String nonce) =>

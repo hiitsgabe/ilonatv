@@ -10,15 +10,25 @@ import '../tvs.dart';
 import 'remote_page.dart';
 import 'theme.dart';
 
-({String host, int port, String secret})? parsePairUrl(String s) {
+typedef PairUrl = ({String host, int port, String secret, String pin});
+
+PairUrl? parsePairUrl(String s) {
   final u = Uri.tryParse(s.trim());
-  if (u == null || u.scheme != 'http' || u.host.isEmpty) return null;
-  final m = RegExp(r'^s=([^&]+)').firstMatch(u.fragment);
-  if (m == null) return null;
+  if (u == null || u.scheme != 'https' || u.host.isEmpty) return null;
+  final Map<String, String> f;
+  try {
+    f = Uri.splitQueryString(u.fragment);
+  } on ArgumentError {
+    return null;
+  }
+  final secret = f['s'], pin = f['p'];
+  if (secret == null || secret.isEmpty || pin == null) return null;
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(pin)) return null;
   return (
     host: u.host,
     port: u.hasPort ? u.port : kCompanionPort,
-    secret: m.group(1)!,
+    secret: secret,
+    pin: pin,
   );
 }
 
@@ -49,11 +59,15 @@ class PairPage extends StatefulWidget {
     required this.clientFor,
     this.host,
     this.scan = false,
+    this.replacing,
   });
 
   final Tvs tvs;
   final ClientFor clientFor;
   final String? host;
+
+  /// A card paired before HTTPS, which this pairing replaces.
+  final Tv? replacing;
 
   /// Opens the camera straight away, for Home's Scan the QR.
   final bool scan;
@@ -90,12 +104,15 @@ class _PairPageState extends State<PairPage> {
     return Tv(host: host, port: port ?? kCompanionPort, name: host);
   }
 
-  Future<void> _pair(Tv tv, {String? code, String? secret}) async {
+  Future<void> _pair(Tv tv, {String? code, String? secret, String? pin}) async {
     setState(() {
       _busy = true;
       _error = null;
     });
-    final client = widget.clientFor(tv);
+    // No token on this client: one would make it refuse any certificate.
+    final client = widget.clientFor(
+      Tv(host: tv.host, port: tv.port, name: tv.name, pin: pin),
+    );
     final r = await client.pair(
       code: code,
       secret: secret,
@@ -104,7 +121,12 @@ class _PairPageState extends State<PairPage> {
     if (!mounted) return;
     switch (r) {
       case Ok(:final value):
-        await widget.tvs.savePaired(tv, value);
+        await widget.tvs.savePaired(
+          tv,
+          value,
+          pin: pin ?? client.seenPin,
+          replacing: widget.replacing,
+        );
         if (!mounted) return;
         final paired = _tvFor(tv.host, tv.port);
         Navigator.of(context).pushReplacement(
@@ -122,6 +144,11 @@ class _PairPageState extends State<PairPage> {
           _busy = false;
           _error = t('badCode');
         });
+      case Unreachable(why: final why) when why == 'tls' || why == 'pin':
+        setState(() {
+          _busy = false;
+          _error = t(why == 'pin' ? 'qrStale' : 'tvTooOld');
+        });
       default:
         setState(() {
           _busy = false;
@@ -131,15 +158,14 @@ class _PairPageState extends State<PairPage> {
   }
 
   Future<void> _scan() async {
-    final url = await Navigator.of(context)
-        .push<({String host, int port, String secret})>(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (_) => const _ScanPage(),
-          ),
-        );
+    final url = await Navigator.of(context).push<PairUrl>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const _ScanPage(),
+      ),
+    );
     if (url == null || !mounted) return;
-    await _pair(_tvFor(url.host, url.port), secret: url.secret);
+    await _pair(_tvFor(url.host, url.port), secret: url.secret, pin: url.pin);
   }
 
   void _submit() {
@@ -162,6 +188,18 @@ class _PairPageState extends State<PairPage> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            if (widget.replacing != null) ...[
+              Strip(
+                kind: StripKind.info,
+                icon: Icons.lock_outline,
+                text: t(
+                  widget.replacing!.pairedBeforeHttps
+                      ? 'pairAgainWhy'
+                      : 'certChanged',
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
             if (!isDesktop) ...[
               FilledButton.icon(
                 onPressed: _busy ? null : _scan,

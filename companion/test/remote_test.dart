@@ -7,6 +7,7 @@ import 'package:ilonatv_companion/adb.dart';
 import 'package:ilonatv_companion/i18n.dart';
 import 'package:ilonatv_companion/tv_client.dart';
 import 'package:ilonatv_companion/tvs.dart';
+import 'package:ilonatv_companion/ui/pair_page.dart';
 import 'package:ilonatv_companion/ui/remote_page.dart';
 import 'package:ilonatv_companion/ui/theme.dart';
 import 'package:ilonatv_protocol/ilonatv_protocol.dart';
@@ -574,9 +575,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     client = Fake();
     tvs = Tvs();
-    await tvs.savePaired(tv, 'x');
+    await tvs.savePaired(tv, 'x', pin: 'p');
     final other = Tv(host: '5.6.7.8', port: 8642, name: 'Bedroom');
-    await tvs.savePaired(other, 'y');
+    await tvs.savePaired(other, 'y', pin: 'p');
     final second = Fake();
     await t.pumpWidget(
       MaterialApp(
@@ -978,10 +979,14 @@ void main() {
       ch,
       (_) async => null,
     );
-    tvs = Tvs(sameTv: (_, host, _) async => host == '10.0.0.9');
+    tvs = Tvs(sameTv: (_, host, _, _) async => host == '10.0.0.9');
     await tvs.load();
     tvs.startDiscovery();
-    await tvs.savePaired(Tv(host: '1.2.3.4', port: 8642, name: 'Box'), 'x');
+    await tvs.savePaired(
+      Tv(host: '1.2.3.4', port: 8642, name: 'Box'),
+      'x',
+      pin: 'p',
+    );
     final opened = <String>[];
     client = Fake()..keyResult = const Unreachable('x');
     await t.pumpWidget(
@@ -1013,6 +1018,35 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(opened, ['10.0.0.9']);
+  });
+
+  testWidgets('a TV with a new certificate asks to pair again in its place', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    client = Fake()..keyResult = const Unreachable('pin');
+    tvs = Tvs();
+    await t.pumpWidget(
+      MaterialApp(
+        home: RemotePage(
+          tv: Tv(
+            host: '1.2.3.4',
+            port: 8642,
+            name: 'Box',
+            token: 'x',
+            pin: 'p',
+          ),
+          client: client,
+          tvs: tvs,
+          adb: FakeAdb(),
+          clientFor: (_) => Fake(),
+        ),
+      ),
+    );
+    await t.tap(find.byKey(const Key('key-back')));
+    await t.pumpAndSettle();
+    expect(find.byType(PairPage), findsOneWidget);
+    expect(find.text(t0('certChanged')), findsOneWidget);
   });
 
   testWidgets('Back and Home are labelled in the language', (t) async {

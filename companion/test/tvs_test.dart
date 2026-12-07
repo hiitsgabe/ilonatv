@@ -29,7 +29,7 @@ void main() {
   });
 
   Future<Tvs> make({bool same = true}) async {
-    final tvs = Tvs(sameTv: (_, _, _) async => same);
+    final tvs = Tvs(sameTv: (_, _, _, _) async => same);
     await tvs.load();
     tvs.startDiscovery();
     return tvs;
@@ -55,6 +55,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     final again = Tvs();
     await again.load();
@@ -67,6 +68,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {
       'name': 'Ilona TV on X',
@@ -83,6 +85,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8643});
     await pumpEventQueue();
@@ -98,6 +101,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
     await pumpEventQueue();
@@ -115,6 +119,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
     await pumpEventQueue();
@@ -127,6 +132,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
     await native('found', {
@@ -145,12 +151,84 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Ilona TV'),
       'a',
+      pin: 'p',
     );
     await tvs.savePaired(
       Tv(host: '10.0.0.9', port: 8642, name: 'Ilona TV'),
       'b',
+      pin: 'p',
     );
     expect(tvs.all.length, 2);
+  });
+
+  test(
+    'pairing again from an old card replaces it and keeps its name',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'tvs': '[{"host":"10.0.0.5","port":8642,"name":"Living","token":"old","alias":"Sala"}]',
+      });
+      final tvs = await make(same: false);
+      final old = tvs.all.single;
+      expect(old.pairedBeforeHttps, isTrue);
+      await tvs.savePaired(
+        Tv(host: '10.0.0.9', port: 8642, name: 'Living'),
+        'new',
+        pin: 'p',
+        replacing: old,
+      );
+      expect(tvs.all.length, 1);
+      final now = tvs.all.single;
+      expect((now.host, now.token, now.pin), ('10.0.0.9', 'new', 'p'));
+      expect(now.label, 'Sala');
+      expect(now.pairedBeforeHttps, isFalse);
+    },
+  );
+
+  test('another TV paired from an old card leaves the old card', () async {
+    SharedPreferences.setMockInitialValues({
+      'tvs': '[{"host":"10.0.0.5","port":8642,"name":"Living","token":"old"}]',
+    });
+    final tvs = await make(same: false);
+    await tvs.savePaired(
+      Tv(host: '10.0.0.9', port: 8642, name: 'Bedroom'),
+      'new',
+      pin: 'p',
+      replacing: tvs.all.single,
+    );
+    expect(tvs.all.map((t) => t.host), ['10.0.0.5', '10.0.0.9']);
+  });
+
+  test(
+    'a card paired before HTTPS is never followed to a new address',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'tvs':
+            '[{"host":"10.0.0.5","port":8642,"name":"Living","token":"old"}]',
+      });
+      final tvs = await make();
+      await native('found', {
+        'name': 'Living',
+        'host': '10.0.0.9',
+        'port': 8642,
+      });
+      await pumpEventQueue();
+      expect(tvs.all.first.host, '10.0.0.5');
+    },
+  );
+
+  test('rename is kept, and an empty name goes back to the TV\'s', () async {
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Ilona TV on Living'),
+      'tok',
+      pin: 'p',
+    );
+    await tvs.rename('10.0.0.5', '  Sala ');
+    final again = Tvs();
+    await again.load();
+    expect(again.all.single.label, 'Sala');
+    await again.rename('10.0.0.5', '');
+    expect(again.all.single.label, 'Living');
   });
 
   test('a moved address is saved', () async {
@@ -158,6 +236,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
     await pumpEventQueue();
@@ -187,6 +266,7 @@ void main() {
       await tvs.savePaired(
         Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
         'tok',
+        pin: 'p',
       );
       expect(tvs.all.length, 1);
       expect(tvs.all.single.token, 'tok');
@@ -199,10 +279,12 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'old',
+      pin: 'p',
     );
     await tvs.savePaired(
       Tv(host: '10.0.0.9', port: 8642, name: 'Living'),
       'new',
+      pin: 'p',
     );
     expect(tvs.all.length, 1);
     expect(tvs.all.single.host, '10.0.0.9');
@@ -212,7 +294,11 @@ void main() {
   test('paired come before found-unpaired', () async {
     final tvs = await make();
     await native('found', {'name': 'A', 'host': '10.0.0.1', 'port': 8642});
-    await tvs.savePaired(Tv(host: '10.0.0.2', port: 8642, name: 'B'), 'tok');
+    await tvs.savePaired(
+      Tv(host: '10.0.0.2', port: 8642, name: 'B'),
+      'tok',
+      pin: 'p',
+    );
     expect(tvs.all.map((t) => t.host), ['10.0.0.2', '10.0.0.1']);
   });
 
@@ -221,6 +307,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
     await tvs.forget('10.0.0.5');
     expect(tvs.all, isEmpty);
@@ -232,7 +319,11 @@ void main() {
   test('forget keeps a TV that is still on the network, unpaired', () async {
     final tvs = await make();
     await native('found', {'name': 'A', 'host': '10.0.0.1', 'port': 8642});
-    await tvs.savePaired(Tv(host: '10.0.0.1', port: 8642, name: 'A'), 'tok');
+    await tvs.savePaired(
+      Tv(host: '10.0.0.1', port: 8642, name: 'A'),
+      'tok',
+      pin: 'p',
+    );
     await tvs.forget('10.0.0.1');
     expect(tvs.all.single.token, isNull);
   });

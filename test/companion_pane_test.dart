@@ -21,7 +21,7 @@ Future<Pairing> _pump(
   SharedPreferences.setMockInitialValues({});
   final s = await Settings.load();
   s.companionDevices.addAll(devices);
-  final pairing = Pairing(s);
+  final pairing = (Pairing(s)..pin = 'f' * 64);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
@@ -65,7 +65,7 @@ void main() {
     expect(find.text(pairing.code), findsOneWidget);
     expect(
       tester.widget<QrCode>(find.byType(QrCode)).data,
-      'http://192.168.1.5:8642/#s=${pairing.secret}',
+      'https://192.168.1.5:8642/#s=${pairing.secret}&p=${'f' * 64}',
     );
     expect(find.text(t('companionHelp')), findsOneWidget);
     expect(pairing.codeOffered, isTrue);
@@ -104,7 +104,7 @@ void main() {
     expect(pairing.secret, isNot(before));
     expect(
       tester.widget<QrCode>(find.byType(QrCode)).data,
-      'http://192.168.1.5:8642/#s=${pairing.secret}',
+      'https://192.168.1.5:8642/#s=${pairing.secret}&p=${'f' * 64}',
     );
     expect(pairing.settings.companionDevices, {'tok': 'Pixel 9'});
   });

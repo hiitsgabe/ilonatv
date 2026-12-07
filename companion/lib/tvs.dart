@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +17,8 @@ class Tv {
     required this.port,
     required this.name,
     this.token,
+    this.pin,
+    this.alias,
     this.found = false,
   });
 
@@ -25,17 +26,28 @@ class Tv {
   int port;
   String name;
   String? token;
+
+  /// The hash of the TV's certificate, kept from pairing; null from pairings
+  /// made before HTTPS, which pair again.
+  String? pin;
+
+  String? alias;
   bool found;
+
+  bool get pinned => token != null && pin != null;
+  bool get pairedBeforeHttps => token != null && pin == null;
 
   // The TV's own name, or "Ilona TV on <model>" when it has none.
   String get label =>
-      name.startsWith('Ilona TV on ') ? name.substring(12) : name;
+      alias ?? (name.startsWith('Ilona TV on ') ? name.substring(12) : name);
 
   Map<String, Object?> toJson() => {
     'host': host,
     'port': port,
     'name': name,
     'token': token,
+    'pin': pin,
+    'alias': alias,
   };
 }
 
@@ -116,25 +128,27 @@ abstract interface class Discovery {
 class Tvs extends ChangeNotifier {
   Tvs({
     Discovery? discovery,
-    Future<bool> Function(Tv paired, String host, int port)? sameTv,
+    Future<bool> Function(String token, String host, int port, String pin)?
+    sameTv,
   }) : _discovery = discovery ?? (isDesktop ? MdnsDiscovery() : null),
        _sameTv = sameTv ?? _proves {
     _channel.setMethodCallHandler(_fromHost);
   }
 
-  final Future<bool> Function(Tv paired, String host, int port) _sameTv;
+  final Future<bool> Function(String token, String host, int port, String pin)
+  _sameTv;
 
-  static Future<bool> _proves(Tv paired, String host, int port) async {
-    final http = HttpClient();
+  static Future<bool> _proves(
+    String token,
+    String host,
+    int port,
+    String pin,
+  ) async {
+    final c = TvClient(host, port: port, token: token, pin: pin);
     try {
-      return await TvClient(
-        host,
-        port: port,
-        token: paired.token,
-        http: http,
-      ).proves();
+      return await c.proves();
     } finally {
-      http.close(force: true);
+      c.close();
     }
   }
 
@@ -177,6 +191,8 @@ class Tvs extends ChangeNotifier {
               port: m['port'] as int,
               name: m['name'] as String,
               token: m['token'] as String?,
+              pin: m['pin'] as String?,
+              alias: m['alias'] as String?,
               found: _seen.containsKey(m['host']),
             );
             _paired[tv.host] = tv;
@@ -201,7 +217,15 @@ class Tvs extends ChangeNotifier {
     );
   }
 
-  Future<void> savePaired(Tv tv, String token) async {
+  /// [replacing] is the old card this pairing was asked from. It goes when it
+  /// is this TV by its network name, unique on the network, as its pre-HTTPS
+  /// token can no longer prove it; a QR of another TV scanned from it leaves it.
+  Future<void> savePaired(
+    Tv tv,
+    String token, {
+    String? pin,
+    Tv? replacing,
+  }) async {
     // The same TV paired again, at a new address or its other interface,
     // still proves an old token: that card is this one now.
     final others = [
@@ -209,11 +233,19 @@ class Tvs extends ChangeNotifier {
         if (t.host != tv.host && t.token != null) t,
     ];
     final same = await Future.wait([
-      for (final t in others) _sameTv(t, tv.host, tv.port),
+      for (final t in others)
+        if (t == replacing && t.name == tv.name)
+          Future.value(true)
+        else if (pin == null)
+          Future.value(false)
+        else
+          _sameTv(t.token!, tv.host, tv.port, pin),
     ]);
+    String? alias = replacing?.host == tv.host ? replacing?.alias : null;
     for (var i = 0; i < others.length; i++) {
       final t = others[i];
       if (!same[i] || _paired[t.host] != t) continue;
+      alias ??= t.alias;
       _paired.remove(t.host);
       await Adb.moved(t.host, tv.host);
     }
@@ -222,12 +254,23 @@ class Tvs extends ChangeNotifier {
       port: tv.port,
       name: tv.name,
       token: token,
+      pin: pin,
+      alias: alias ?? _paired[tv.host]?.alias,
       // A QR may name an address other than the one discovery resolved (the
       // TV's other interface): the name still says it is on this network.
       found:
           _seen.containsKey(tv.host) ||
           _seen.values.any((t) => t.name == tv.name),
     );
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> rename(String host, String alias) async {
+    final t = _paired[host];
+    if (t == null) return;
+    final a = alias.trim();
+    t.alias = a.isEmpty ? null : a;
     await _save();
     notifyListeners();
   }
@@ -332,8 +375,9 @@ class Tvs extends ChangeNotifier {
   /// ADB this phone had with it, whose allow is per key, not address.
   Future<void> _followMove(String host, int port) async {
     for (final t in _paired.values.toList()) {
-      if (t.token == null || t.found) continue;
-      if (!await _sameTv(t, host, port)) continue;
+      final token = t.token, pin = t.pin;
+      if (token == null || pin == null || t.found) continue;
+      if (!await _sameTv(token, host, port, pin)) continue;
       if (!_running || _paired.containsKey(host) || _paired[t.host] != t) {
         return;
       }

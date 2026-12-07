@@ -29,7 +29,11 @@ class CompanionServer {
     this.port = kCompanionPort,
     this.address,
     this.outside,
+    this.tls,
   });
+
+  /// Null only in tests: the TV serves HTTPS alone.
+  final SecurityContext? tls;
 
   final Pairing pairing;
   final CompanionApi api;
@@ -54,11 +58,16 @@ class CompanionServer {
   }
 
   Future<void> _bind() async {
-    final s = await HttpServer.bind(address ?? InternetAddress.anyIPv4, port);
+    final at = address ?? InternetAddress.anyIPv4;
+    final tls = this.tls;
+    final s = tls == null
+        ? await HttpServer.bind(at, port)
+        : await HttpServer.bindSecure(at, port, tls);
     _server = s;
     companionState.addListener(_onState);
     pairing.addListener(_onPairing);
-    s.listen(_handle);
+    // A peer that drops mid-handshake errors the stream; the next one is fine.
+    s.listen(_handle, onError: (Object e) => debugPrint('companion tls: $e'));
   }
 
   Future<void> stop() async {

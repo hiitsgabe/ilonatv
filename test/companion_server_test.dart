@@ -6,6 +6,7 @@ import 'package:ilonatv/app.dart' show kVersion;
 import 'package:ilonatv/companion/pairing.dart';
 import 'package:ilonatv/companion/server.dart';
 import 'package:ilonatv/companion/state.dart';
+import 'package:ilonatv/companion/tls.dart';
 import 'package:ilonatv/settings.dart';
 import 'package:ilonatv_protocol/ilonatv_protocol.dart';
 import 'package:flutter/foundation.dart';
@@ -208,6 +209,34 @@ void main() {
     );
     expect(status, 200);
     expect(jsonDecode(body), isNot(contains('keysOutside')));
+  });
+
+  test('with a certificate the server speaks HTTPS only', () async {
+    final (cert, key) = makeCert();
+    final tls = CompanionServer(
+      pairing,
+      api,
+      port: 0,
+      address: InternetAddress.loopbackIPv4,
+      tls: SecurityContext()
+        ..useCertificateChainBytes(utf8.encode(cert))
+        ..usePrivateKeyBytes(utf8.encode(key)),
+    );
+    await tls.start();
+    addTearDown(tls.stop);
+    final secure = HttpClient()..badCertificateCallback = (_, _, _) => true;
+    addTearDown(() => secure.close(force: true));
+    final res = await (await secure.getUrl(
+      Uri.parse('https://127.0.0.1:${tls.boundPort}/api/info'),
+    )).close();
+    await res.drain<void>();
+    expect(res.statusCode, 401);
+    expect(
+      () async => (await client.getUrl(
+        Uri.parse('http://127.0.0.1:${tls.boundPort}/api/info'),
+      )).close().timeout(const Duration(seconds: 5)),
+      throwsA(anything),
+    );
   });
 
   test('prove signs a nonce with a paired token, never sending it', () async {

@@ -12,6 +12,7 @@ import 'companion/api.dart';
 import 'companion/pairing.dart';
 import 'companion/server.dart';
 import 'companion/state.dart';
+import 'companion/tls.dart';
 import 'data/media.dart';
 import 'data/sports.dart';
 import 'data/stremio.dart';
@@ -140,8 +141,17 @@ Future<void> main() async {
   // Companion, not without its home.
   final api = IlonaTvApi(s, sources);
   unawaited(
-    CompanionServer(pairing, api, outside: api.outside)
-        .start()
+    companionTls()
+        .then((tls) async {
+          if (tls.made) await pairing.forgetAll();
+          pairing.pin = tls.pin;
+          return CompanionServer(
+            pairing,
+            api,
+            outside: api.outside,
+            tls: tls.context,
+          ).start();
+        })
         .then((_) => Host.advertise(kCompanionPort, 'Ilona TV'))
         .catchError((Object e) => debugPrint('companion server: $e')),
   );

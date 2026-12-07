@@ -105,6 +105,16 @@ void main() {
     expect((await Settings.load()).companionDevices, isEmpty);
   });
 
+  test('forgetAll drops every token from before HTTPS and the QR', () async {
+    final (s, p) = await make();
+    final old = s.companionSecret;
+    final token = (await p.pair(PairRequest(secret: old, name: 'Mac')))!;
+    await p.forgetAll();
+    expect(p.isValid(token), isFalse);
+    expect(p.secret, isNot(old));
+    expect((await Settings.load()).companionDevices, isEmpty);
+  });
+
   test('remove renews the secret', () async {
     final (s, p) = await make();
     final token = (await p.pair(PairRequest(code: p.code, name: 'A')))!;

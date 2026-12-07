@@ -128,13 +128,34 @@ class TvClient {
     this.host, {
     this.port = kCompanionPort,
     this.token,
+    this.pin,
     HttpClient? http,
-  }) : _http = http ?? HttpClient();
+  }) : _http =
+           http ??
+           HttpClient(context: SecurityContext(withTrustedRoots: false)) {
+    // No CA vouches for a TV: only the certificate pinned at pairing, and any
+    // only while there is no token to leak, which is pairing by code.
+    _http.badCertificateCallback = (cert, _, _) {
+      final p = certPin(cert.der);
+      if (pin == null ? token != null : p != pin) {
+        _refused = true;
+        return false;
+      }
+      seenPin = p;
+      return true;
+    };
+  }
 
   final String host;
   final int port;
   final String? token;
+
+  final String? pin;
   final HttpClient _http;
+  String? seenPin;
+  var _refused = false;
+
+  void close() => _http.close(force: true);
 
   Future<TvResult<(int, Object?)>> _raw(
     String method,
@@ -146,7 +167,7 @@ class TvClient {
     try {
       return await (() async {
         final uri = Uri(
-          scheme: 'http',
+          scheme: 'https',
           host: host,
           port: port,
           path: path,
@@ -172,6 +193,10 @@ class TvClient {
       })().timeout(_timeout);
     } on TimeoutException {
       return const Unreachable('timeout');
+    } on HandshakeException {
+      // 'pin': another certificate answered (the TV made a new one, or someone
+      // in between); 'tls': no HTTPS at all, a TV older than it.
+      return Unreachable(_refused ? 'pin' : 'tls');
     } on SocketException catch (e) {
       return Unreachable(e.message);
     } on HttpException catch (e) {
@@ -319,7 +344,7 @@ class TvClient {
       onListen: () async {
         try {
           ws = await WebSocket.connect(
-            'ws://$host:$port/api/events?token=${Uri.encodeQueryComponent(token ?? '')}',
+            'wss://$host:$port/api/events?token=${Uri.encodeQueryComponent(token ?? '')}',
             customClient: _http,
           ).timeout(_timeout);
         } catch (_) {

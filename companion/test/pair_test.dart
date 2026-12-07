@@ -32,24 +32,32 @@ class FakeClient extends TvClient {
 
 void main() {
   group('parsePairUrl', () {
+    final pin = 'ab' * 32;
     test('valid', () {
-      final r = parsePairUrl('http://192.168.1.20:8642/#s=abc123')!;
-      expect((r.host, r.port, r.secret), ('192.168.1.20', 8642, 'abc123'));
+      final r = parsePairUrl('https://192.168.1.20:8642/#s=abc123&p=$pin')!;
+      expect(
+        (r.host, r.port, r.secret, r.pin),
+        ('192.168.1.20', 8642, 'abc123', pin),
+      );
     });
-    test(
-      'wrong scheme',
-      () => expect(parsePairUrl('https://1.2.3.4:8642/#s=x'), isNull),
-    );
+    test('a QR from before HTTPS, with no pin, is not taken', () {
+      expect(parsePairUrl('http://1.2.3.4:8642/#s=x'), isNull);
+      expect(parsePairUrl('https://1.2.3.4:8642/#s=x'), isNull);
+      expect(parsePairUrl('https://1.2.3.4:8642/#s=x&p=short'), isNull);
+    });
     test('missing secret', () {
-      expect(parsePairUrl('http://1.2.3.4:8642/'), isNull);
-      expect(parsePairUrl('http://1.2.3.4:8642/#x=1'), isNull);
+      expect(parsePairUrl('https://1.2.3.4:8642/#p=$pin'), isNull);
+      expect(parsePairUrl('https://1.2.3.4:8642/'), isNull);
     });
     test('extra query', () {
-      final r = parsePairUrl('http://1.2.3.4:8642/?a=b#s=zz')!;
+      final r = parsePairUrl('https://1.2.3.4:8642/?a=b#s=zz&p=$pin')!;
       expect(r.secret, 'zz');
     });
     test('no port uses the Ilona TV port', () {
-      expect(parsePairUrl('http://1.2.3.4/#s=zz')!.port, kCompanionPort);
+      expect(
+        parsePairUrl('https://1.2.3.4/#s=zz&p=$pin')!.port,
+        kCompanionPort,
+      );
     });
     test('garbage', () => expect(parsePairUrl('hello'), isNull));
   });

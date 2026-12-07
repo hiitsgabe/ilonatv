@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ilonatv_companion/tv_client.dart';
 import 'package:ilonatv_protocol/ilonatv_protocol.dart';
 
+import 'tls_fixture.dart';
+
 void main() {
   late HttpServer server;
   late TvClient client;
@@ -15,6 +17,7 @@ void main() {
   late Completer<void> closed;
   var bye = true;
   var badBody = false;
+  var requests = 0;
   const item = {'id': 'x', 'title': 'T'};
 
   Future<void> reply(HttpResponse r, int s, [Object? body]) {
@@ -32,9 +35,25 @@ void main() {
     bye = true;
     closed = Completer();
     badBody = false;
-    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    requests = 0;
+    server = await HttpServer.bindSecure(
+      InternetAddress.loopbackIPv4,
+      0,
+      SecurityContext()
+        ..useCertificateChainBytes(utf8.encode(testCert))
+        ..usePrivateKeyBytes(utf8.encode(testKey)),
+    );
     server.listen((req) async {
+      requests++;
       final path = req.uri.path;
+      if (path == '/api/prove') {
+        final b = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        return b['id'] == tokenId('tok')
+            ? reply(req.response, 200, {
+                'proof': tokenProof('tok', b['nonce'] as String),
+              })
+            : reply(req.response, 404, {'error': 'unknown'});
+      }
       if (path == '/api/pair') {
         final b = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
         return b['code'] == '123456'
@@ -114,17 +133,64 @@ void main() {
           return reply(req.response, 404, {'error': 'notFound'});
       }
     });
-    client = TvClient('127.0.0.1', port: server.port, token: 'tok');
+    client = TvClient(
+      '127.0.0.1',
+      port: server.port,
+      token: 'tok',
+      pin: testPin,
+    );
   });
 
   tearDown(() => server.close(force: true));
 
-  test('pair by code returns the token', () async {
+  test('pair by code returns the token and the pin it met', () async {
+    final c = TvClient('127.0.0.1', port: server.port);
+    final r = await c.pair(code: '123456', name: 'Phone');
+    expect((r as Ok<String>).value, 'tok');
+    expect(c.seenPin, testPin);
+  });
+
+  test('another certificate than the pinned one gets nothing', () async {
     final r = await TvClient(
       '127.0.0.1',
       port: server.port,
-    ).pair(code: '123456', name: 'Phone');
-    expect((r as Ok<String>).value, 'tok');
+      token: 'tok',
+      pin: '0' * 64,
+    ).info();
+    expect(r, isA<Unreachable<TvInfo>>());
+    expect((r as Unreachable).why, 'pin');
+    expect(requests, 0);
+  });
+
+  test('a TV that speaks no HTTPS is told apart from a wrong pin', () async {
+    final plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    plain.listen((r) => r.response.close());
+    addTearDown(() => plain.close(force: true));
+    final r = await TvClient('127.0.0.1', port: plain.port).info();
+    expect((r as Unreachable).why, 'tls');
+  });
+
+  test('a token without a pin trusts no certificate', () async {
+    final r = await TvClient(
+      '127.0.0.1',
+      port: server.port,
+      token: 'tok',
+    ).info();
+    expect(r, isA<Unreachable<TvInfo>>());
+    expect(requests, 0);
+  });
+
+  test('proves: only the TV that knows the token', () async {
+    expect(await client.proves(), isTrue);
+    expect(
+      await TvClient(
+        '127.0.0.1',
+        port: server.port,
+        token: 'other',
+        pin: testPin,
+      ).proves(),
+      isFalse,
+    );
   });
 
   test('a wrong code is Unpaired', () async {
@@ -140,6 +206,7 @@ void main() {
       '127.0.0.1',
       port: server.port,
       token: 'no',
+      pin: testPin,
     ).info();
     expect(r, isA<Unpaired<TvInfo>>());
   });

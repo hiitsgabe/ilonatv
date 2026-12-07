@@ -108,9 +108,9 @@ class _CompanionPaneState extends State<CompanionPane> {
         child: Row(
           spacing: 20,
           children: [
-            if (ip != null)
+            if (ip != null && p.pin.isNotEmpty)
               QrCode(
-                'http://$ip:$kCompanionPort/#s=${p.secret}',
+                'https://$ip:$kCompanionPort/#s=${p.secret}&p=${p.pin}',
                 size: compact ? 160 : 180,
               ),
             Flexible(child: code),

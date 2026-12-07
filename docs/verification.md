@@ -63,7 +63,9 @@ These need a TMDB key typed on the TV and accounts approved from a phone.
 
 ## Companion server
 
-The TV answers on port 8642. From a laptop on the same network, with `TVIP=<tv-ip>` and `A="http://$TVIP:8642"`. The pairing code and token below are placeholders.
+The TV answers HTTPS on port 8642, with a certificate it made itself; the Companion pins its SHA-256, which `adb shell content query --uri content://tv.ilona.app.pairing/secret` prints as `pin=`. From a laptop on the same network, with `TVIP=<tv-ip>` and `A="https://$TVIP:8642"`, and `alias curl='curl -k'` (the certificate is self-signed). The pairing code and token below are placeholders.
+
+38a. **Certificate.** `echo | openssl s_client -connect $TVIP:8642 2>/dev/null | openssl x509 -outform DER | sha256sum` prints the same pin as the content query, and stays the same after the TV restarts. `curl http://$TVIP:8642/` (plain HTTP) fails.
 
 39. **Alive.** `curl $A/` prints a small HTML page saying `Ilona TV is running`.
 40. **Closed without a token.** `curl -s -o /dev/null -w '%{http_code}\n' $A/api/info` prints `401`.

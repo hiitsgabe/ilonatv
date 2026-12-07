@@ -81,6 +81,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
       'tok',
+      pin: 'p',
     );
   });
 
@@ -105,6 +106,43 @@ void main() {
     await t.tap(find.byTooltip('Back'));
     await t.pumpAndSettle();
     expect(calls, ['discoverStop', 'discoverStart']);
+  });
+
+  testWidgets('a TV can be renamed and forgotten from Home', (t) async {
+    await home(t);
+    await t.tap(find.byKey(const Key('tvMenu-10.0.0.5')));
+    await t.pumpAndSettle();
+    await t.tap(find.text(t0('rename')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('renameField')), 'Sala');
+    await t.tap(find.byKey(const Key('renameSave')));
+    await t.pumpAndSettle();
+    expect(find.text('Sala'), findsOneWidget);
+    await t.tap(find.byKey(const Key('tvMenu-10.0.0.5')));
+    await t.pumpAndSettle();
+    await t.tap(find.text(t0('forget')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('forgetYes')));
+    // Home with no TV left keeps a searching animation going.
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Sala'), findsNothing);
+    expect(tvs.all, isEmpty);
+  });
+
+  testWidgets('a TV paired before HTTPS asks to pair again, in its place', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'tvs': '[{"host":"10.0.0.5","port":8642,"name":"Living","token":"tok"}]',
+    });
+    await tvs.load();
+    await home(t);
+    expect(find.text(t0('pairAgainShort')), findsOneWidget);
+    await t.tap(find.text('Living'));
+    await t.pumpAndSettle();
+    expect(find.byType(PairPage), findsOneWidget);
+    expect(find.text(t0('pairAgainWhy')), findsOneWidget);
+    expect(find.byType(RemotePage), findsNothing);
   });
 
   testWidgets('discovery stays on for pairing', (t) async {
@@ -207,6 +245,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.6', port: 8642, name: 'Bedroom'),
       'tok',
+      pin: 'p',
     );
     await home(t);
     await found('10.0.0.5', 'Ilona TV on Living');

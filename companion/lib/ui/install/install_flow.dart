@@ -408,7 +408,7 @@ class _InstallFlowState extends State<InstallFlow> {
     final start = await _sh('am start -n $_pkg/.MainActivity');
     if (_stale(g)) return;
     if (start.exitCode == -1) return _fail(t('instAdbLost'));
-    final client = widget.clientFor(
+    var client = widget.clientFor(
       Tv(host: _host, port: kCompanionPort, name: _host),
     );
     var up = false;
@@ -438,7 +438,12 @@ class _InstallFlowState extends State<InstallFlow> {
     if (_stale(g)) return;
     if (q.exitCode == -1) return _fail(t('instAdbLost'));
     final secret = RegExp(r'secret=([0-9a-f]{32})').firstMatch(q.output);
-    if (secret == null) return _fail(t('instNoSecret'));
+    final pin = RegExp(r'pin=([0-9a-f]{64})').firstMatch(q.output)?.group(1);
+    if (secret == null || pin == null) return _fail(t('instNoSecret'));
+    // Read over ADB from the TV itself: the one certificate to trust.
+    client = widget.clientFor(
+      Tv(host: _host, port: kCompanionPort, name: _host, pin: pin),
+    );
     final r = await client.pair(
       secret: secret.group(1),
       name: await deviceName(),
@@ -448,6 +453,7 @@ class _InstallFlowState extends State<InstallFlow> {
     await widget.tvs.savePaired(
       Tv(host: _host, port: kCompanionPort, name: 'Ilona TV'),
       r.value,
+      pin: pin,
     );
     if (_stale(g)) return;
     _done();

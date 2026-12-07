@@ -18,8 +18,8 @@ import java.io.FileNotFoundException
  * caller but the shell or root (an app granted DUMP over adb, Ilona TV itself) is turned away.
  *
  * The pairing secret for the companion's installer, read with `content query --uri content://tv.ilona.app.pairing/secret`,
- * which prints `Row: 0 secret=<32 hex>` (`secret=NULL` before Ilona TV's first launch has made one). Pairing with the
- * secret renews it, so each read pairs once.
+ * which prints `Row: 0 secret=<32 hex>, pin=<64 hex>` (NULLs before Ilona TV's first launch has made them); the pin
+ * is the hash of the companion server's certificate. Pairing with the secret renews it, so each read pairs once.
  *
  * A settings import, written with `content write --uri content://tv.ilona.app.pairing/import < settings.json` to
  * files/import/settings.json, which the next start of Ilona TV reads (settings_import.dart) and deletes. The prefs
@@ -32,11 +32,12 @@ class PairingProvider : ContentProvider() {
     private fun fromAdb() = Binder.getCallingUid().let { it == 2000 || it == 0 }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-        val cursor = MatrixCursor(arrayOf("secret"))
+        val cursor = MatrixCursor(arrayOf("secret", "pin"))
         if (!fromAdb()) return cursor
-        val secret = context!!.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-            .getString("flutter.companionSecret", null)
-        return cursor.apply { addRow(arrayOf(secret)) }
+        val prefs = context!!.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        return cursor.apply {
+            addRow(arrayOf(prefs.getString("flutter.companionSecret", null), prefs.getString("flutter.companionPin", null)))
+        }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {

@@ -6,6 +6,27 @@ import 'theme.dart';
 
 enum DeviceChoice { add, forget }
 
+Future<bool> confirmForget(BuildContext context, Tv tv) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(t('forgetAsk').replaceAll('{name}', tv.label)),
+        content: Text(t('forgetWhy')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: Text(t('cancel')),
+          ),
+          TextButton(
+            key: const Key('forgetYes'),
+            onPressed: () => Navigator.of(c).pop(true),
+            child: Text(t('forget')),
+          ),
+        ],
+      ),
+    ) ==
+    true;
+
 /// Which TV the remote controls: a paired [Tv], or a [DeviceChoice].
 Future<Object?> showDeviceSheet(
   BuildContext context, {

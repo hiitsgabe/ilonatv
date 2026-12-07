@@ -51,7 +51,7 @@ class FakeAdb extends Adb {
       'dumpsys package tv.ilona.app | grep versionName' =>
         version == null ? '' : '    versionName=$version\n',
       'content query --uri content://tv.ilona.app.pairing/secret' =>
-        'Row: 0 secret=$secret\n',
+        'Row: 0 secret=$secret, pin=${'c' * 64}\n',
       _ => '',
     };
     return ShellResult(0, out);
@@ -620,6 +620,7 @@ void main() {
     await tvs.savePaired(
       Tv(host: '10.0.0.7', port: 8642, name: 'Living'),
       'old',
+      pin: 'p',
     );
     client.infoResult = const Ok(
       TvInfo(protocol: 1, version: '1', inFront: true, launcherMode: true),

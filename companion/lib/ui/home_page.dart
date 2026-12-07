@@ -10,6 +10,7 @@ import 'package:ilonatv_protocol/releases.dart';
 
 import '../tvs.dart';
 import 'about_sheet.dart';
+import 'device_sheet.dart';
 import 'install/install_flow.dart';
 import 'pair_page.dart';
 import 'remote_page.dart';
@@ -80,7 +81,7 @@ class _HomePageState extends State<HomePage> {
     _settle = Timer(const Duration(milliseconds: 800), () {
       final online = [
         for (final tv in widget.tvs.all)
-          if (tv.token != null && tv.found) tv,
+          if (tv.pinned && tv.found) tv,
       ];
       if (_autoOpened || !mounted || online.length != 1) return;
       if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
@@ -95,7 +96,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _open(Tv tv) {
-    final Widget page = tv.token != null
+    final Widget page = tv.pinned
         ? RemotePage(
             tv: tv,
             client: widget.clientFor(tv),
@@ -104,8 +105,25 @@ class _HomePageState extends State<HomePage> {
             onUpdate: _install,
             clientFor: widget.clientFor,
           )
-        : PairPage(tvs: widget.tvs, clientFor: widget.clientFor, host: tv.host);
+        : PairPage(
+            tvs: widget.tvs,
+            clientFor: widget.clientFor,
+            host: tv.host,
+            replacing: tv.pairedBeforeHttps ? tv : null,
+          );
     _push(page);
+  }
+
+  Future<void> _rename(Tv tv) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _RenameDialog(tv.label),
+    );
+    if (name != null) await widget.tvs.rename(tv.host, name);
+  }
+
+  Future<void> _forget(Tv tv) async {
+    if (await confirmForget(context, tv)) await widget.tvs.forget(tv.host);
   }
 
   void _pair({bool scan = false}) =>
@@ -189,7 +207,12 @@ class _HomePageState extends State<HomePage> {
                               if (paired.isNotEmpty) ...[
                                 _Header(t('yourTvs')),
                                 for (final tv in paired)
-                                  _TvCard(tv: tv, onTap: () => _open(tv)),
+                                  _TvCard(
+                                    tv: tv,
+                                    onTap: () => _open(tv),
+                                    onRename: () => _rename(tv),
+                                    onForget: () => _forget(tv),
+                                  ),
                               ],
                               if (unpaired.isNotEmpty) ...[
                                 _Header(t('foundHere')),
@@ -429,11 +452,60 @@ class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
   }
 }
 
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog(this.name);
+
+  final String name;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _field = TextEditingController(text: widget.name);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(t('renameTv')),
+    content: TextField(
+      key: const Key('renameField'),
+      controller: _field,
+      autofocus: true,
+      maxLength: 40,
+      onSubmitted: (v) => Navigator.of(context).pop(v),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(t('cancel')),
+      ),
+      TextButton(
+        key: const Key('renameSave'),
+        onPressed: () => Navigator.of(context).pop(_field.text),
+        child: Text(t('save')),
+      ),
+    ],
+  );
+}
+
 class _TvCard extends StatelessWidget {
-  const _TvCard({required this.tv, required this.onTap});
+  const _TvCard({
+    required this.tv,
+    required this.onTap,
+    this.onRename,
+    this.onForget,
+  });
 
   final Tv tv;
   final VoidCallback onTap;
+  final VoidCallback? onRename;
+  final VoidCallback? onForget;
 
   @override
   Widget build(BuildContext context) {
@@ -479,7 +551,9 @@ class _TvCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      if (paired)
+                      if (tv.pairedBeforeHttps)
+                        Text(t('pairAgainShort'), style: muted)
+                      else if (paired)
                         Row(
                           children: [
                             StatusDot(
@@ -500,7 +574,18 @@ class _TvCard extends StatelessWidget {
                   ),
                 ),
                 if (paired)
-                  Icon(Icons.chevron_right, color: cs.onSurfaceVariant)
+                  PopupMenuButton<VoidCallback>(
+                    key: Key('tvMenu-${tv.host}'),
+                    tooltip: t('moreFor').replaceAll('{name}', tv.label),
+                    icon: Icon(Icons.more_vert, color: cs.onSurfaceVariant),
+                    onSelected: (f) => f(),
+                    itemBuilder: (_) => [
+                      if (onRename case final f?)
+                        PopupMenuItem(value: f, child: Text(t('rename'))),
+                      if (onForget case final f?)
+                        PopupMenuItem(value: f, child: Text(t('forget'))),
+                    ],
+                  )
                 else
                   Container(
                     padding: const EdgeInsets.symmetric(
