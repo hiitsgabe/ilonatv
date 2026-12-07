@@ -132,6 +132,7 @@ class CompanionServer {
       return req.response.close();
     }
     if (method == 'POST' && path == '/api/pair') return _pair(req);
+    if (method == 'POST' && path == '/api/prove') return _prove(req);
 
     final isEvents = method == 'GET' && path == '/api/events';
     final token = isEvents ? req.uri.queryParameters['token'] : _bearer(req);
@@ -181,6 +182,28 @@ class CompanionServer {
       return _json(req.response, 403, {'error': 'badPairing'});
     }
     return _json(req.response, 200, {'token': token});
+  }
+
+  Future<void> _prove(HttpRequest req) async {
+    final Object? j;
+    try {
+      j = jsonDecode(await _body(req));
+    } on _TooLarge {
+      return _json(req.response, 413, {'error': 'tooLarge'});
+    } on FormatException {
+      return _json(req.response, 400, {'error': 'badRequest'});
+    }
+    final id = j is Map ? j['id'] : null;
+    final nonce = j is Map ? j['nonce'] : null;
+    if (id is! String ||
+        nonce is! String ||
+        nonce.length < 32 ||
+        nonce.length > 128) {
+      return _json(req.response, 400, {'error': 'badRequest'});
+    }
+    final proof = pairing.prove(id, nonce);
+    if (proof == null) return _json(req.response, 404, {'error': 'unknown'});
+    return _json(req.response, 200, {'proof': proof});
   }
 
   Future<void> _events(HttpRequest req, String token) async {

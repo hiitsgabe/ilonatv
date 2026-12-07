@@ -80,6 +80,14 @@ class Pairing extends ChangeNotifier {
     return ok;
   }
 
+  String? prove(String id, String nonce) {
+    String? proof;
+    for (final t in settings.companionDevices.keys) {
+      if (_same(tokenId(t), id)) proof = tokenProof(t, nonce);
+    }
+    return proof;
+  }
+
   Future<void> remove(String token) async {
     settings.companionDevices.remove(token);
     // A photo of the QR would otherwise pair the removed phone again.

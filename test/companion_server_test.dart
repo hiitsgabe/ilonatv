@@ -210,6 +210,31 @@ void main() {
     expect(jsonDecode(body), isNot(contains('keysOutside')));
   });
 
+  test('prove signs a nonce with a paired token, never sending it', () async {
+    final token = await pairWithSecret();
+    final nonce = 'ab' * 16;
+    final (status, body, _) = await send(
+      'POST',
+      '/api/prove',
+      body: jsonEncode({'id': tokenId(token), 'nonce': nonce}),
+    );
+    expect(status, 200);
+    expect(jsonDecode(body)['proof'], tokenProof(token, nonce));
+    expect(body, isNot(contains(token)));
+    final other = await send(
+      'POST',
+      '/api/prove',
+      body: jsonEncode({'id': tokenId('not-paired'), 'nonce': nonce}),
+    );
+    expect(other.$1, 404);
+    final short = await send(
+      'POST',
+      '/api/prove',
+      body: jsonEncode({'id': tokenId(token), 'nonce': 'ab'}),
+    );
+    expect(short.$1, 400);
+  });
+
   test('a code pairs only while offered', () async {
     final req = jsonEncode({'code': pairing.code, 'name': 'Phone'});
     expect((await send('POST', '/api/pair', body: req)).$1, 403);

@@ -971,6 +971,50 @@ void main() {
     expect(find.text("Can't reach Box"), findsNothing);
   });
 
+  testWidgets('unreachable reopens at the address the TV moved to', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    const ch = MethodChannel('tv.ilona.companion/host');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      ch,
+      (_) async => null,
+    );
+    tvs = Tvs(sameTv: (_, host, _) async => host == '10.0.0.9');
+    await tvs.load();
+    tvs.startDiscovery();
+    await tvs.savePaired(Tv(host: '1.2.3.4', port: 8642, name: 'Box'), 'x');
+    final opened = <String>[];
+    client = Fake()..keyResult = const Unreachable('x');
+    await t.pumpWidget(
+      MaterialApp(
+        home: RemotePage(
+          tv: tvs.all.single,
+          client: client,
+          tvs: tvs,
+          adb: FakeAdb(),
+          clientFor: (tv) {
+            opened.add(tv.host);
+            return Fake();
+          },
+        ),
+      ),
+    );
+    await t.tap(find.byKey(const Key('key-back')));
+    await t.pumpAndSettle();
+    await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+      ch.name,
+      ch.codec.encodeMethodCall(
+        const MethodCall('found', {
+          'name': 'Box',
+          'host': '10.0.0.9',
+          'port': 8642,
+        }),
+      ),
+      (_) {},
+    );
+    await t.pumpAndSettle();
+    expect(opened, ['10.0.0.9']);
+  });
+
   testWidgets('Back and Home are labelled in the language', (t) async {
     I18n.language = 'pt';
     addTearDown(() => I18n.language = 'en');

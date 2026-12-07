@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:ilonatv_protocol/ilonatv_protocol.dart';
 
@@ -225,6 +226,25 @@ class TvClient {
     body: PairRequest(code: code, secret: secret, name: name).toJson(),
     auth: false,
   );
+
+  /// Whether this is the TV [token] is from, asked without sending the token.
+  Future<bool> proves() async {
+    final t = token;
+    if (t == null) return false;
+    final r = Random.secure();
+    final nonce = [
+      for (var i = 0; i < 16; i++)
+        r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    final res = await _call(
+      'POST',
+      '/api/prove',
+      (j) => (j as Map)['proof'] as String,
+      body: {'id': tokenId(t), 'nonce': nonce},
+      auth: false,
+    );
+    return res is Ok<String> && res.value == tokenProof(t, nonce);
+  }
 
   Future<TvResult<TvInfo>> info() =>
       _call('GET', '/api/info', (j) => TvInfo.fromJson(j as Map));

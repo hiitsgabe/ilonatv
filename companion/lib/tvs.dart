@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'adb.dart';
 import 'desktop/host.dart';
 import 'desktop/mdns.dart';
+import 'tv_client.dart';
 import 'version.dart';
 
 class Tv {
@@ -111,9 +114,28 @@ abstract interface class Discovery {
 }
 
 class Tvs extends ChangeNotifier {
-  Tvs({Discovery? discovery})
-    : _discovery = discovery ?? (isDesktop ? MdnsDiscovery() : null) {
+  Tvs({
+    Discovery? discovery,
+    Future<bool> Function(Tv paired, String host, int port)? sameTv,
+  }) : _discovery = discovery ?? (isDesktop ? MdnsDiscovery() : null),
+       _sameTv = sameTv ?? _proves {
     _channel.setMethodCallHandler(_fromHost);
+  }
+
+  final Future<bool> Function(Tv paired, String host, int port) _sameTv;
+
+  static Future<bool> _proves(Tv paired, String host, int port) async {
+    final http = HttpClient();
+    try {
+      return await TvClient(
+        host,
+        port: port,
+        token: paired.token,
+        http: http,
+      ).proves();
+    } finally {
+      http.close(force: true);
+    }
   }
 
   /// Null on Android, where MainActivity's NSD answers on the channel.
@@ -130,7 +152,15 @@ class Tvs extends ChangeNotifier {
   final _hostByService = <String, String>{};
 
   List<Tv> get all {
-    final unpaired = _seen.values.where((t) => !_paired.containsKey(t.host));
+    // A paired TV online is that name on this network: the same TV seen at
+    // its other interface's address is not a second one.
+    final online = {
+      for (final t in _paired.values)
+        if (t.found) t.name,
+    };
+    final unpaired = _seen.values.where(
+      (t) => !_paired.containsKey(t.host) && !online.contains(t.name),
+    );
     return [..._paired.values, ...unpaired];
   }
 
@@ -172,12 +202,31 @@ class Tvs extends ChangeNotifier {
   }
 
   Future<void> savePaired(Tv tv, String token) async {
+    // The same TV paired again, at a new address or its other interface,
+    // still proves an old token: that card is this one now.
+    final others = [
+      for (final t in _paired.values)
+        if (t.host != tv.host && t.token != null) t,
+    ];
+    final same = await Future.wait([
+      for (final t in others) _sameTv(t, tv.host, tv.port),
+    ]);
+    for (var i = 0; i < others.length; i++) {
+      final t = others[i];
+      if (!same[i] || _paired[t.host] != t) continue;
+      _paired.remove(t.host);
+      await Adb.moved(t.host, tv.host);
+    }
     _paired[tv.host] = Tv(
       host: tv.host,
       port: tv.port,
       name: tv.name,
       token: token,
-      found: _seen.containsKey(tv.host),
+      // A QR may name an address other than the one discovery resolved (the
+      // TV's other interface): the name still says it is on this network.
+      found:
+          _seen.containsKey(tv.host) ||
+          _seen.values.any((t) => t.name == tv.name),
     );
     await _save();
     notifyListeners();
@@ -228,6 +277,7 @@ class Tvs extends ChangeNotifier {
     }
     d == null ? _channel.invokeMethod<void>('discoverStop') : d.stop();
     _seen.clear();
+    _asked.clear();
     _hostByService.clear();
     for (final t in _paired.values) {
       t.found = false;
@@ -249,18 +299,56 @@ class Tvs extends ChangeNotifier {
 
   void _found(String name, String host, int port) {
     if (!_running) return;
-    _seen[host] = Tv(host: host, port: port, name: name, found: true);
-    _hostByService[name] = host;
-    final p = _paired[host];
-    if (p != null) {
-      p.port = port;
-      p.found = true;
-      if (p.name != name) {
-        p.name = name;
+    final paired = _paired[host];
+    if (paired == null) {
+      if (_asked.add(host)) {
+        _moves = _moves
+            .then((_) => _followMove(host, port))
+            .catchError((Object _) {});
+      }
+    } else {
+      paired.port = port;
+      paired.found = true;
+      if (paired.name != name) {
+        paired.name = name;
         _save().ignore();
       }
     }
+    // The old address of the same TV is not a second TV.
+    _seen.removeWhere((h, t) => h != host && t.name == name);
+    _seen[host] = Tv(host: host, port: port, name: name, found: true);
+    _hostByService[name] = host;
     notifyListeners();
+  }
+
+  // Unpaired addresses already asked, once per discovery run.
+  final _asked = <String>{};
+  // One at a time, so a TV found at both its interfaces moves once.
+  Future<void> _moves = Future.value();
+
+  /// A TV can answer from another address than the one it was paired at: its
+  /// Wi-Fi and Ethernet interfaces, or a new DHCP lease. An offline paired TV
+  /// whose token the TV there proves is the same TV: it moves, and so does the
+  /// ADB this phone had with it, whose allow is per key, not address.
+  Future<void> _followMove(String host, int port) async {
+    for (final t in _paired.values.toList()) {
+      if (t.token == null || t.found) continue;
+      if (!await _sameTv(t, host, port)) continue;
+      if (!_running || _paired.containsKey(host) || _paired[t.host] != t) {
+        return;
+      }
+      final from = t.host;
+      _paired.remove(from);
+      t
+        ..host = host
+        ..port = port
+        ..found = _seen.containsKey(host);
+      _paired[host] = t;
+      await _save();
+      await Adb.moved(from, host);
+      notifyListeners();
+      return;
+    }
   }
 
   void _lost(String name) {
@@ -268,7 +356,9 @@ class Tvs extends ChangeNotifier {
     final host = _hostByService.remove(name);
     if (host == null) return;
     _seen.remove(host);
-    _paired[host]?.found = false;
+    for (final t in _paired.values) {
+      if (t.host == host || t.name == name) t.found = false;
+    }
     notifyListeners();
   }
 }

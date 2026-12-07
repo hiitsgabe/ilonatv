@@ -108,6 +108,17 @@ class Adb {
     await prefs.setStringList(_known, [...hosts, host]);
   }
 
+  static Future<void> moved(String from, String to) async {
+    final prefs = await SharedPreferences.getInstance();
+    final hosts = prefs.getStringList(_known) ?? const [];
+    if (!hosts.contains(from)) return;
+    await prefs.setStringList(_known, [
+      for (final h in hosts)
+        if (h != from && h != to) h,
+      to,
+    ]);
+  }
+
   bool get ready => _b.ready;
 
   Future<void> download({void Function(int got, int total)? progress}) =>

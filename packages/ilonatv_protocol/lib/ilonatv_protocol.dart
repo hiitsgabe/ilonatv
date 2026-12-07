@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 const kCompanionPort = 8642;
 const kProtocolVersion = 1;
 const kServiceType = '_ilonatv._tcp';
@@ -15,6 +17,14 @@ RemoteKey? remoteKeyByName(String name) {
 
 // Same names as the wizard's steps in lib/ui/setup_wizard.dart.
 enum SetupStep { welcome, location, tmdb, titles, videos, stremio, sports, home, done }
+
+// "Are you the TV this token is from?" without the token leaving the phone, so
+// a device that only claims the TV's name learns nothing: the phone names the
+// token by its hash, the TV signs the phone's nonce with it.
+String tokenId(String token) => sha256.convert(utf8.encode(token)).toString();
+
+String tokenProof(String token, String nonce) =>
+    Hmac(sha256, utf8.encode(token)).convert(utf8.encode('ilonatv-prove:$nonce')).toString();
 
 class PairRequest {
   final String? secret;

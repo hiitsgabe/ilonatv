@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ilonatv_companion/adb.dart';
 import 'package:ilonatv_companion/tvs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,8 +28,8 @@ void main() {
         });
   });
 
-  Future<Tvs> make() async {
-    final tvs = Tvs();
+  Future<Tvs> make({bool same = true}) async {
+    final tvs = Tvs(sameTv: (_, _, _) async => same);
     await tvs.load();
     tvs.startDiscovery();
     return tvs;
@@ -75,6 +76,137 @@ void main() {
     expect(tvs.all.length, 1);
     expect(tvs.all.single.token, 'tok');
     expect(tvs.all.single.found, isTrue);
+  });
+
+  test('a paired TV found at another address moves, not duplicates', () async {
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'tok',
+    );
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8643});
+    await pumpEventQueue();
+    expect(tvs.all.length, 1);
+    expect(tvs.all.single.host, '10.0.0.9');
+    expect(tvs.all.single.port, 8643);
+    expect(tvs.all.single.token, 'tok');
+    expect(tvs.all.single.found, isTrue);
+  });
+
+  test('a same-named TV that refuses the token is another TV', () async {
+    final tvs = await make(same: false);
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'tok',
+    );
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
+    await pumpEventQueue();
+    expect(tvs.all.length, 2);
+    expect(tvs.all.first.host, '10.0.0.5');
+    expect(tvs.all.first.found, isFalse);
+    expect(tvs.all.last.token, isNull);
+  });
+
+  test('a moved TV keeps the ADB it allowed', () async {
+    SharedPreferences.setMockInitialValues({
+      'adbHosts': ['10.0.0.5'],
+    });
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'tok',
+    );
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
+    await pumpEventQueue();
+    expect(await Adb().knows('10.0.0.9'), isTrue);
+    expect(await Adb().knows('10.0.0.5'), isFalse);
+  });
+
+  test('a TV found at both its interfaces ends online at the last', () async {
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'tok',
+    );
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
+    await native('found', {
+      'name': 'Living',
+      'host': '10.0.0.10',
+      'port': 8642,
+    });
+    await pumpEventQueue();
+    expect(tvs.all.length, 1);
+    expect(tvs.all.single.host, '10.0.0.10');
+    expect(tvs.all.single.found, isTrue);
+  });
+
+  test('pairing keeps another TV that does not prove its token', () async {
+    final tvs = await make(same: false);
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Ilona TV'),
+      'a',
+    );
+    await tvs.savePaired(
+      Tv(host: '10.0.0.9', port: 8642, name: 'Ilona TV'),
+      'b',
+    );
+    expect(tvs.all.length, 2);
+  });
+
+  test('a moved address is saved', () async {
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'tok',
+    );
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
+    await pumpEventQueue();
+    final again = Tvs();
+    await again.load();
+    expect(again.all.single.host, '10.0.0.9');
+    expect(again.all.single.token, 'tok');
+  });
+
+  test('a found TV at a new address replaces its old entry', () async {
+    final tvs = await make();
+    await native('found', {'name': 'Living', 'host': '10.0.0.5', 'port': 8642});
+    await native('found', {'name': 'Living', 'host': '10.0.0.9', 'port': 8642});
+    expect(tvs.all.length, 1);
+    expect(tvs.all.single.host, '10.0.0.9');
+  });
+
+  test(
+    'pairing a TV already found at another address marks it online',
+    () async {
+      final tvs = await make();
+      await native('found', {
+        'name': 'Living',
+        'host': '10.0.0.9',
+        'port': 8642,
+      });
+      await tvs.savePaired(
+        Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+        'tok',
+      );
+      expect(tvs.all.length, 1);
+      expect(tvs.all.single.token, 'tok');
+      expect(tvs.all.single.found, isTrue);
+    },
+  );
+
+  test('pairing the same TV at a new address replaces the old entry', () async {
+    final tvs = await make();
+    await tvs.savePaired(
+      Tv(host: '10.0.0.5', port: 8642, name: 'Living'),
+      'old',
+    );
+    await tvs.savePaired(
+      Tv(host: '10.0.0.9', port: 8642, name: 'Living'),
+      'new',
+    );
+    expect(tvs.all.length, 1);
+    expect(tvs.all.single.host, '10.0.0.9');
+    expect(tvs.all.single.token, 'new');
   });
 
   test('paired come before found-unpaired', () async {

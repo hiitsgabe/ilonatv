@@ -58,6 +58,7 @@ class _RemotePageState extends State<RemotePage> {
   bool? _notInFront;
   int _fails = 0;
   bool _forgetting = false;
+  bool _seeking = false;
   final _queue = <RemoteKey>[];
   bool _sending = false;
   String? _latest;
@@ -113,7 +114,7 @@ class _RemotePageState extends State<RemotePage> {
       if (_volumeKeys) hardwareVolume(false);
       widget.tvs.onVolumeKey = null;
     }
-    widget.tvs.release();
+    _seeking ? widget.tvs.removeListener(_moved) : widget.tvs.release();
     _step.dispose();
     _sub?.cancel();
     _retry?.cancel();
@@ -136,6 +137,7 @@ class _RemotePageState extends State<RemotePage> {
         if (i.inFront) _adbNote = false;
         if (!_exploreOk) _tab = 0;
       });
+      _seek(false);
       _step.value = i.step;
       if (asks && (ModalRoute.of(context)?.isCurrent ?? false)) _keyboard();
       _adbIfKnown();
@@ -214,7 +216,41 @@ class _RemotePageState extends State<RemotePage> {
   // Quietly, until the TV answers; the first state event clears the strip.
   void _down() {
     setState(() => _unreachable = true);
+    _seek(true);
     _retry = Timer(const Duration(seconds: 15), _connect);
+  }
+
+  // Unreachable may be a new address: discovery runs, and Tvs moves this TV
+  // once it proves its token there.
+  void _seek(bool on) {
+    if (on == _seeking) return;
+    _seeking = on;
+    if (on) {
+      widget.tvs.release();
+      widget.tvs.addListener(_moved);
+    } else {
+      widget.tvs.removeListener(_moved);
+      widget.tvs.hold();
+    }
+  }
+
+  void _moved() {
+    final f = widget.clientFor;
+    if (f == null || !mounted || widget.tv.host == widget.client.host) return;
+    widget.tvs.removeListener(_moved);
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => RemotePage(
+          tv: widget.tv,
+          client: f(widget.tv),
+          tvs: widget.tvs,
+          updates: widget.updates,
+          onUpdate: widget.onUpdate,
+          adb: widget.adb,
+          clientFor: f,
+        ),
+      ),
+    );
   }
 
   Future<void> _forgotten() async {
@@ -236,6 +272,7 @@ class _RemotePageState extends State<RemotePage> {
         setState(() => _notInFront = launcherMode);
       case Unreachable():
         setState(() => _unreachable = true);
+        _seek(true);
       case Ok():
         if (_notInFront != null || _unreachable) {
           setState(() {
