@@ -1,5 +1,6 @@
 import '../net.dart';
 import 'media.dart';
+import 'titles.dart';
 
 const _api = 'https://apis.justwatch.com/graphql';
 const _images = 'https://images.justwatch.com';
@@ -97,7 +98,12 @@ const _genreIds = <String, (int?, int?)>{
 /// title carries its TMDB id, so everything after the row stays with TMDB.
 class JustWatchClient {
   final Post _post;
-  const JustWatchClient([this._post = postJson]);
+
+  /// Titles under JustWatch's own ids (`tm…`, `ts…`), which its later
+  /// questions take, with their IMDb ids: the home without TMDB. Else under
+  /// TMDB's, which everything after the row asks TMDB with.
+  final bool ownIds;
+  const JustWatchClient([this._post = postJson, this.ownIds = false]);
 
   Future<Map<String, dynamic>> _ask(
     String operation,
@@ -186,31 +192,144 @@ class JustWatchClient {
     String country,
     String language,
     Map<String, dynamic> filter,
-    Map<int, String> Function(MediaType) genres,
-  ) async {
+    Map<int, String> Function(MediaType) genres, {
+    String sortBy = 'POPULAR',
+  }) async {
     final json = await _ask('GetPopularTitles', _popularQuery, {
       'country': country,
       'language': language,
       'first': 25,
       'filter': filter,
+      'sortBy': sortBy,
     });
     final edges = json['data']?['popularTitles']?['edges'] as List? ?? const [];
-    return [for (final e in edges) ?_item(e['node'] as Map, genres)]
+    return [for (final e in edges) ?_item(e['node'] as Map, genres, ownIds)]
         .take(20)
         .toList();
+  }
+
+  /// Titles of [type] whose name matches [query], most popular first.
+  Future<List<MediaItem>> search(
+    String country,
+    String language,
+    MediaType type,
+    String query,
+    Map<int, String> genres,
+  ) => _popular(country, language, {
+    'searchQuery': query,
+    'objectTypes': [_kind(type)],
+  }, (_) => genres);
+
+  /// The country's best rated titles of [type] by IMDb, among those with
+  /// enough votes that the score means something.
+  Future<List<MediaItem>> topRated(
+    String country,
+    String language,
+    MediaType type,
+    Map<int, String> genres,
+  ) => _popular(
+    country,
+    language,
+    {
+      'objectTypes': [_kind(type)],
+      'imdbVotes': {'min': 50000},
+    },
+    (_) => genres,
+    sortBy: 'IMDB_SCORE',
+  );
+
+  /// What JustWatch finds like the title under its own [id].
+  Future<List<MediaItem>> similar(
+    String country,
+    String language,
+    String id,
+    Map<int, String> Function(MediaType) genres,
+  ) async {
+    final json = await _ask('GetSimilar', _similarQuery, {
+      'id': id,
+      'country': country,
+      'language': language,
+    });
+    final edges =
+        json['data']?['node']?['similarTitlesV2']?['edges'] as List? ??
+        const [];
+    return [for (final e in edges) ?_item(e['node'] as Map, genres, ownIds)];
+  }
+
+  /// The subscription, free and with-ads services of [country] the title
+  /// under JustWatch's [id] is on, in that order, each once.
+  Future<List<WatchProvider>> offers(String country, String id) async {
+    final json = await _ask('GetOffers', _offersQuery, {
+      'id': id,
+      'country': country,
+    });
+    final offers = json['data']?['node']?['offers'] as List? ?? const [];
+    final seen = <int>{};
+    return [
+      for (final kind in const ['FLATRATE', 'FREE', 'ADS'])
+        for (final o in offers)
+          if (o['monetizationType'] == kind)
+            if (o['package'] case {'packageId': final num pid}
+                when seen.add(pid.toInt()))
+              WatchProvider(
+                pid.toInt(),
+                o['package']['clearName'] as String? ?? '',
+                null,
+                key: o['package']['shortName'] as String? ?? '',
+              ),
+    ];
+  }
+
+  /// The YouTube key of the first trailer JustWatch has for the title under
+  /// its [id]; null with none.
+  Future<String?> trailer(String country, String language, String id) async {
+    final json = await _ask('GetClips', _clipsQuery, {
+      'id': id,
+      'country': country,
+      'language': language,
+    });
+    final clips =
+        json['data']?['node']?['content']?['clips'] as List? ?? const [];
+    for (final c in clips) {
+      if (c['provider'] == 'YOUTUBE' && c['externalId'] is String) {
+        return c['externalId'] as String;
+      }
+    }
+    return null;
+  }
+
+  /// JustWatch's genres named in [language], by the TMDB genre ids they
+  /// match, for films and for series: what the rows name a genre with when
+  /// TMDB is not asked.
+  Future<(Map<int, String>, Map<int, String>)> genreNames(
+    String language,
+  ) async {
+    final movies = <int, String>{}, tv = <int, String>{};
+    for (final g in await genres(language)) {
+      final (m, s) = _genreIds[g.code] ?? (null, null);
+      if (m != null) movies[m] ??= g.name;
+      if (s != null) tv[s] ??= g.name;
+    }
+    return (movies, tv);
   }
 
   static String _kind(MediaType type) =>
       type == MediaType.movie ? 'MOVIE' : 'SHOW';
 }
 
-MediaItem? _item(Map node, Map<int, String> Function(MediaType) genres) {
+MediaItem? _item(
+  Map node,
+  Map<int, String> Function(MediaType) genres, [
+  bool ownIds = false,
+]) {
   final type = node['objectType'] == 'MOVIE'
       ? MediaType.movie
       : MediaType.series;
   final c = node['content'] as Map? ?? const {};
-  final id = (c['externalIds'] as Map?)?['tmdbId'] as String?;
-  if (id == null) return null; // everything after the row lives on TMDB ids
+  final ids = c['externalIds'] as Map? ?? const {};
+  // Everything after the row lives on TMDB ids, or on JustWatch's own.
+  final id = ownIds ? node['id'] as String? : ids['tmdbId'] as String?;
+  if (id == null) return null;
   final names = genres(type);
   final codes = [
     for (final g in c['genres'] as List? ?? const [])
@@ -241,8 +360,124 @@ MediaItem? _item(Map node, Map<int, String> Function(MediaType) genres) {
     posterUrl: poster == null ? null : '$_images$poster',
     backdropUrl: backdrop == null ? null : '$_images$backdrop',
     overview: overview == null || overview.isEmpty ? null : overview,
+    imdbId: ownIds ? ids['imdbId'] as String? : null,
   );
 }
+
+/// Films and series from JustWatch alone, without a TMDB key: its ids,
+/// pictures (smaller than TMDB's), text and suggestions. What it has no
+/// answer for is empty: hidden gems, logos, and titles by IMDb id.
+class JustWatchTitles extends TitleClient {
+  JustWatchTitles(this.country, this.language, [Post post = postJson])
+    : _jw = JustWatchClient(post, true);
+
+  final String country;
+  final String language;
+  final JustWatchClient _jw;
+  Future<(Map<int, String>, Map<int, String>)>? _names;
+
+  // Kept for the client's life, a failure only until the next ask.
+  Future<(Map<int, String>, Map<int, String>)> _genreNames() =>
+      _names ??= _jw.genreNames(language)
+        ..catchError((Object _) {
+          _names = null;
+          return (<int, String>{}, <int, String>{});
+        }).ignore();
+
+  @override
+  Future<Map<int, String>> genres(MediaType type) async {
+    final (movies, tv) = await _genreNames();
+    return type == MediaType.movie ? movies : tv;
+  }
+
+  Future<List<MediaItem>> _on(MediaType type, {String? genre}) async =>
+      _jw.popularOn(country, language, type, await genres(type), genre: genre);
+
+  @override
+  Future<List<MediaItem>> trendingAtHome(DateTime today) =>
+      _on(MediaType.movie);
+
+  @override
+  Future<List<MediaItem>> trendingStarted(DateTime today) =>
+      _on(MediaType.series);
+
+  /// What is like the three most popular titles of [type], in turns: the
+  /// recommendations when nothing the person watches can be looked up, as
+  /// JustWatch finds no title by its IMDb id.
+  @override
+  Future<List<MediaItem>> popular(MediaType type) async {
+    final top = (await _on(type)).take(3);
+    // One title JustWatch fails on takes nothing from the others'.
+    return inTurns(
+      await Future.wait([
+        for (final i in top)
+          recommendations(i).catchError((Object _) => const <MediaItem>[]),
+      ]),
+    );
+  }
+
+  @override
+  Future<List<MediaItem>> recommendations(MediaItem item) async {
+    if (!_ownId(item)) return const [];
+    final (movies, tv) = await _genreNames();
+    return _jw.similar(
+      country,
+      language,
+      item.id,
+      (t) => t == MediaType.movie ? movies : tv,
+    );
+  }
+
+  @override
+  Future<List<MediaItem>> topRated(MediaType type) async =>
+      _jw.topRated(country, language, type, await genres(type));
+
+  @override
+  Future<List<MediaItem>> hiddenGems(MediaType type) async => const [];
+
+  @override
+  Future<List<MediaItem>> discoverGenre(MediaType type, int genreId) {
+    for (final MapEntry(key: code, value: (m, s)) in _genreIds.entries) {
+      if ((type == MediaType.movie ? m : s) == genreId) {
+        return _on(type, genre: code);
+      }
+    }
+    return Future.value(const []);
+  }
+
+  @override
+  Future<List<MediaItem>> search(MediaType type, String query) async =>
+      _jw.search(country, language, type, query, await genres(type));
+
+  /// Its items come whole from the row.
+  @override
+  Future<MediaItem?> details(MediaType type, String id) async => null;
+
+  @override
+  Future<MediaItem?> findByImdb(String imdbId) async => null;
+
+  @override
+  Future<MediaItem?> known(MediaItem item) async => _ownId(item) ? item : null;
+
+  @override
+  Future<String?> imdbId(MediaItem item) async => item.imdbId;
+
+  @override
+  Future<List<WatchProvider>> watchProviders(
+    MediaItem item,
+    String country,
+  ) async => _ownId(item) ? _jw.offers(country, item.id) : const [];
+
+  @override
+  Future<String?> trailer(MediaItem item) async =>
+      _ownId(item) ? _jw.trailer(country, language, item.id) : null;
+
+  @override
+  Future<String?> logo(MediaItem item) async => null;
+}
+
+bool _ownId(MediaItem item) =>
+    item.id.startsWith('tm') || item.id.startsWith('ts');
 
 const _genresQuery = r'''
 query GetGenres($language: Language!) {
@@ -258,13 +493,43 @@ query GetProviders($country: Country!) {
 
 /// Posters at 332 px (the rows decode them at 192), backdrops at 1440: the
 /// home bakes one at the screen's size, and 640 was soft there.
-const _popularQuery = r'''
-query GetPopularTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter) {
-  popularTitles(country: $country, filter: $filter, first: $first, sortBy: POPULAR, sortRandomSeed: 0) {
-    edges { node { objectType content(country: $country, language: $language) {
-      title originalReleaseYear shortDescription genres { shortName } externalIds { tmdbId }
-      posterUrl(profile: S332, format: JPG) backdrops(profile: S1440, format: JPG) { backdropUrl }
-      scoring { tmdbScore }
-    } } }
+const _title = r'''
+id objectType content(country: $country, language: $language) {
+  title originalReleaseYear shortDescription genres { shortName } externalIds { tmdbId imdbId }
+  posterUrl(profile: S332, format: JPG) backdrops(profile: S1440, format: JPG) { backdropUrl }
+  scoring { tmdbScore }
+}''';
+
+const _popularQuery =
+    r'''
+query GetPopularTitles($country: Country!, $language: Language!, $first: Int!, $filter: TitleFilter, $sortBy: PopularTitlesSorting!) {
+  popularTitles(country: $country, filter: $filter, first: $first, sortBy: $sortBy, sortRandomSeed: 0) {
+    edges { node { ''' +
+    _title +
+    r''' } }
   }
+}''';
+
+const _similarQuery =
+    r'''
+query GetSimilar($id: ID!, $country: Country!, $language: Language!) {
+  node(id: $id) { ... on MovieOrShow {
+    similarTitlesV2(country: $country, first: 20) { edges { node { ''' +
+    _title +
+    r''' } } }
+  } }
+}''';
+
+const _offersQuery = r'''
+query GetOffers($id: ID!, $country: Country!) {
+  node(id: $id) { ... on MovieOrShow {
+    offers(country: $country, platform: WEB) { monetizationType package { packageId clearName shortName } }
+  } }
+}''';
+
+const _clipsQuery = r'''
+query GetClips($id: ID!, $country: Country!, $language: Language!) {
+  node(id: $id) { ... on MovieOrShow {
+    content(country: $country, language: $language) { clips { externalId provider } }
+  } }
 }''';

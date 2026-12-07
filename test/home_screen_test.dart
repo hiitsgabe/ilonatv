@@ -81,6 +81,7 @@ Future<Settings> _open(
   });
   final settings = await Settings.load()
     ..tmdbKey = tmdbKey
+    ..titleSource = 'tmdb'
     ..rowProviders = Map.of(rowProviders)
     ..rowGenres = Map.of(rowGenres)
     ..gamesBySport = gamesBySport;
@@ -448,7 +449,7 @@ void main() {
         const AppTile('ilonatv:apps', 'apps').toJson(),
       ]),
     });
-    final settings = await Settings.load();
+    final settings = (await Settings.load())..titleSource = 'tmdb';
     final memStore = MemStore();
     final sources = Sources(
       weather: WeatherSource(settings, memStore, fetch: fake({}).call),

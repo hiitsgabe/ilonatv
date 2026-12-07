@@ -716,6 +716,7 @@ void main() {
       settings = await Settings.load();
       settings
         ..tmdbKey = 'KEY'
+        ..titleSource = 'tmdb'
         ..country = 'CA';
       dir = await Directory.systemTemp.createTemp('ilonatv');
       store = Store(dir);
@@ -2025,6 +2026,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       settings = (await Settings.load())
         ..tmdbKey = 'KEY'
+        ..titleSource = 'tmdb'
         ..country = 'US';
     });
 

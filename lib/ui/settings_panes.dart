@@ -486,7 +486,7 @@ class _ServicesPaneState extends State<ServicesPane> {
 
   Future<void> _load() async {
     final s = widget.settings;
-    if (s.tmdbKey.isEmpty) return;
+    if (!s.titlesReady) return;
     try {
       final all = await JustWatchClient(widget.post).services(s.country);
       if (mounted) setState(() => _services = all);
@@ -520,7 +520,7 @@ class _ServicesPaneState extends State<ServicesPane> {
     final s = widget.settings;
     final shown = _services ?? const [];
     return SettingsGroup(
-      footer: s.tmdbKey.isEmpty
+      footer: !s.titlesReady
           ? t('servicesNeedKey')
           : _failed
           ? t('networkError')
@@ -806,14 +806,18 @@ class AccountsPane extends StatelessWidget {
             ),
           ),
         SettingsRow(
-          title: 'TMDB',
-          value: t(s.tmdbKey.isEmpty ? 'noKey' : 'keySaved'),
+          title: t('wizTmdb'),
+          value: s.justWatch
+              ? 'JustWatch'
+              : s.tmdbKey.isEmpty
+              ? 'TMDB · ${t('noKey')}'
+              : 'TMDB',
           chevron: true,
           onPressed: () => _open(
             context,
-            () => 'TMDB',
+            () => t('wizTmdb'),
             Icons.local_movies_outlined,
-            () => TmdbPane(s, sources.tmdb),
+            () => TitleSourcePane(s, sources.tmdb),
           ),
         ),
         // The voice assistant's brain; only useful where the mic button opens Ilona TV.
@@ -857,6 +861,52 @@ class GeminiPane extends StatelessWidget {
   );
 }
 
+/// Where films and series come from: TMDB with a key, the better, or
+/// JustWatch alone, said plainly to be worse. Under TMDB, its key and
+/// [withTmdb] (the wizard's phone hint and guide).
+class TitleSourcePane extends StatelessWidget {
+  final Settings settings;
+  final TmdbSource tmdb;
+  final List<Widget> withTmdb;
+  const TitleSourcePane(
+    this.settings,
+    this.tmdb, {
+    this.withTmdb = const [],
+    super.key,
+  });
+
+  Future<void> _set(String source) async {
+    settings.titleSource = source;
+    await settings.save();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: settings,
+    builder: (context, _) {
+      final jw = settings.justWatch;
+      return settingsGroups([
+        SettingsGroup(
+          footer: t(jw ? 'sourceJustWatchNote' : 'sourceTmdbNote'),
+          children: [
+            SettingsRow(
+              title: t('sourceTmdb'),
+              valueIcon: jw ? null : Icons.check,
+              onPressed: () => _set('tmdb'),
+            ),
+            SettingsRow(
+              title: t('sourceJustWatch'),
+              valueIcon: jw ? Icons.check : null,
+              onPressed: () => _set('justwatch'),
+            ),
+          ],
+        ),
+        if (!jw) ...[TmdbPane(settings, tmdb), ...withTmdb],
+      ]);
+    },
+  );
+}
+
 /// The TMDB key, typed on the TV, shown masked, with a test. A key saved
 /// empty takes its rows away, cache and all: without a key a row does not
 /// show. Any other key is asked with at once.
@@ -871,7 +921,10 @@ class TmdbPane extends StatelessWidget {
     value: settings.tmdbKey,
     test: tmdb.testKey,
     save: (key) async {
-      settings.tmdbKey = key;
+      // Typed here, TMDB is chosen: a key cleared keeps it, and its rows go.
+      settings
+        ..tmdbKey = key
+        ..titleSource = 'tmdb';
       await settings.save();
       (key.isEmpty ? tmdb.clear() : tmdb.refresh(force: true)).ignore();
     },

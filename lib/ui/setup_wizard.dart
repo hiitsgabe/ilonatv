@@ -242,15 +242,15 @@ class _SetupWizardState extends State<SetupWizard> {
         WeatherPane(s, sources.weather),
         ?usePhone,
       ]),
-      _Step.tmdb => settingsGroups([
-        TmdbPane(s, sources.tmdb),
-        ?usePhone,
-        const TmdbGuide(),
-      ]),
+      _Step.tmdb => TitleSourcePane(
+        s,
+        sources.tmdb,
+        withTmdb: [?usePhone, const TmdbGuide()],
+      ),
       _Step.titles => settingsGroups([
         ProvidersPane(s, apps, videos: false),
         if ((s.movieProvider.isEmpty || s.seriesProvider.isEmpty) &&
-            s.tmdbKey.isEmpty)
+            !s.titlesReady)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(t('wizNeedsKey'), style: settingsNote),

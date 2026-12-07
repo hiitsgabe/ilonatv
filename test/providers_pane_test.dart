@@ -54,6 +54,7 @@ Future<Settings> _open(
   SharedPreferences.setMockInitialValues({});
   final s = (await Settings.load())
     ..tmdbKey = tmdbKey
+    ..titleSource = 'tmdb'
     ..country = 'US'
     ..serviceApps = {...serviceApps};
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

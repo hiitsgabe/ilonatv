@@ -203,9 +203,14 @@ class IlonaTvApi implements CompanionApi {
       result = 'networkError';
     }
     if (result == 'keyOk' && save == true) {
-      settings.tmdbKey = k;
+      final wasTmdb = settings.source == 'tmdb';
+      // A key typed on the phone is TMDB chosen.
+      settings
+        ..tmdbKey = k
+        ..titleSource = 'tmdb';
       await settings.save();
-      sources.tmdb.refresh(force: true).ignore();
+      // A change of source refreshes on its own.
+      if (wasTmdb) sources.tmdb.refresh(force: true).ignore();
     }
     return (200, {'result': result});
   }

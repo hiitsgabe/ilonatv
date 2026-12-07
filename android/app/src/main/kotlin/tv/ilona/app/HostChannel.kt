@@ -68,7 +68,7 @@ object HostChannel {
     val hasEngine get() = messenger != null
 
     /**
-     * Asks the Dart side (Host.onAssistantSearch) for the assistant's hits of [type] ("youtube"), on the main thread,
+     * Asks the Dart side (Host.onAssistantSearch) for the assistant's hits of [type] ("youtube", "games", "titles"), on the main thread,
      * [done] on it too: the hits, or null when there is no engine to ask (Ilona TV's activity was destroyed) or no
      * answer within [SEARCH_TIMEOUT_MS].
      */
@@ -95,6 +95,9 @@ object HostChannel {
                             awayLogo = h["awayLogo"] as? String,
                             homeAbbr = h["homeAbbr"] as? String ?: "",
                             awayAbbr = h["awayAbbr"] as? String ?: "",
+                            isMovie = h["isMovie"] as? Boolean ?: true,
+                            titleId = h["titleId"] as? String,
+                            imdbId = h["imdbId"] as? String,
                         )
                     })
                     override fun error(code: String, msg: String?, details: Any?) {
@@ -113,10 +116,10 @@ object HostChannel {
      * Has the Dart side open the hit [id] of [type] the way the home does (Host.onAssistantOpen): "games" with a
      * game's id, "movie" or "series" with a TMDB id.
      */
-    fun assistantOpen(type: String, id: String) {
+    fun assistantOpen(type: String, id: String, imdbId: String? = null) {
         val m = messenger ?: return Unit.also { Log.w(TAG, "assistantOpen: no engine") }
         main.post {
-            MethodChannel(m, CHANNEL).invokeMethod("assistantOpen", mapOf("type" to type, "id" to id),
+            MethodChannel(m, CHANNEL).invokeMethod("assistantOpen", mapOf("type" to type, "id" to id, "imdbId" to imdbId),
                 object : MethodChannel.Result {
                     override fun success(result: Any?) { if (result != true) Log.w(TAG, "assistantOpen: nothing opened $id") }
                     override fun error(code: String, msg: String?, details: Any?) { Log.w(TAG, "assistantOpen $code: $msg") }

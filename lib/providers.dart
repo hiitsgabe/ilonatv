@@ -234,7 +234,7 @@ Future<bool> openGame(
 /// or has no key to be asked with. A title from Stremio carries an IMDb id for
 /// its id, so TMDB's is looked up first. A failed call throws a [TmdbError].
 Future<String?> trailerKeyFor(MediaItem item, TmdbSource tmdb) async {
-  if (tmdb.settings.tmdbKey.isEmpty) return null;
+  if (!tmdb.canAsk) return null;
   final client = tmdb.client;
   final known = await client.known(item);
   return known == null ? null : client.trailer(known);

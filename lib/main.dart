@@ -97,6 +97,28 @@ Future<void> main() async {
           },
       ];
     }
+    if (type == 'titles') {
+      final c = sources.tmdb.client;
+      final kinds = [
+        if (what != 'series') MediaType.movie,
+        if (what != 'movie') MediaType.series,
+      ];
+      final found = await Future.wait([
+        for (final k in kinds)
+          c.search(k, query).catchError((Object _) => const <MediaItem>[]),
+      ]);
+      return [
+        for (final i in inTurns(found).take(12))
+          {
+            'title': i.title,
+            'sub': '${i.year ?? ''}',
+            'poster': i.posterUrl,
+            'titleId': i.id,
+            'imdbId': i.imdbId,
+            'isMovie': i.type == MediaType.movie,
+          },
+      ];
+    }
     if (type != 'youtube') return const [];
     final videos = await sources.youtube.assistantSearch(query, what);
     return [
@@ -111,13 +133,14 @@ Future<void> main() async {
         },
     ];
   };
-  Host.onAssistantOpen = (type, id) async {
+  Host.onAssistantOpen = (type, id, imdbId) async {
     if (type == 'movie' || type == 'series') {
       return openItem(
         MediaItem(
           type: type == 'movie' ? MediaType.movie : MediaType.series,
           id: id,
           title: '',
+          imdbId: imdbId,
         ),
         s,
         sources.tmdb,

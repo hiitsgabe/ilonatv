@@ -46,6 +46,7 @@ final Map<String, _Check> _keys = {
     'language',
     'country',
     'tmdbKey',
+    'titleSource',
     'geminiKey',
     'stremioAuthKey',
     'stremioEmail',

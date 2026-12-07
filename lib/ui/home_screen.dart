@@ -136,7 +136,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool get _canSearch =>
       widget.sources.tmdb.error != TmdbError.noKey &&
-      widget.settings.tmdbKey.isNotEmpty;
+      widget.sources.tmdb.canAsk;
 
   List<AppTile> get _tiles => widget.settings.visibleTiles({...?_apps?.keys});
 

@@ -57,6 +57,7 @@ void main() {
         'packages': ['nfx'],
         'objectTypes': ['SHOW'],
       },
+      'sortBy': 'POPULAR',
     });
     expect(items.map((i) => i.title), [
       'Black Doves',

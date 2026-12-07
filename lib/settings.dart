@@ -187,6 +187,24 @@ class Settings extends ChangeNotifier {
   // Content rows. The value written here is what load() uses when nothing is
   // stored.
   String tmdbKey = '';
+
+  /// Where films and series come from: `tmdb`, `justwatch`, or empty when
+  /// never chosen, which is JustWatch without a TMDB key, so a home set up
+  /// before the choice shows titles rather than nothing.
+  String titleSource = '';
+
+  /// [titleSource], or for one never chosen TMDB with a key, else JustWatch.
+  String get source => titleSource.isNotEmpty
+      ? titleSource
+      : tmdbKey.isEmpty
+      ? 'justwatch'
+      : 'tmdb';
+
+  bool get justWatch => source == 'justwatch';
+
+  /// Whether films and series can be asked for: any source but TMDB without
+  /// its key.
+  bool get titlesReady => source != 'tmdb' || tmdbKey.isNotEmpty;
   String stremioAuthKey = '';
   String stremioEmail = '';
 
@@ -326,6 +344,7 @@ class Settings extends ChangeNotifier {
     s.gamesBySport = prefs.getBool('gamesBySport') ?? false;
     s.assistantColor = prefs.getInt('assistantColor') ?? s.assistantColor;
     s.tmdbKey = prefs.getString('tmdbKey') ?? s.tmdbKey;
+    s.titleSource = prefs.getString('titleSource') ?? s.titleSource;
     s.geminiKey = prefs.getString('geminiKey') ?? s.geminiKey;
     s.stremioAuthKey = prefs.getString('stremioAuthKey') ?? s.stremioAuthKey;
     s.stremioEmail = prefs.getString('stremioEmail') ?? s.stremioEmail;
@@ -457,6 +476,7 @@ class Settings extends ChangeNotifier {
     await prefs.setInt('assistantColor', assistantColor);
     await prefs.setString('language', language);
     await prefs.setString('tmdbKey', tmdbKey);
+    await prefs.setString('titleSource', titleSource);
     await prefs.setString('geminiKey', geminiKey);
     await prefs.setString('stremioAuthKey', stremioAuthKey);
     await prefs.setString('stremioEmail', stremioEmail);

@@ -74,7 +74,7 @@ class _SearchScreenState extends State<SearchScreen> {
       final empty = _query.text.trim().isEmpty;
       if (empty != _empty) setState(() => _empty = empty);
     });
-    if (widget.settings.tmdbKey.isNotEmpty) _discover();
+    if (widget.sources.tmdb.canAsk) _discover();
   }
 
   Future<void> _discover() async {

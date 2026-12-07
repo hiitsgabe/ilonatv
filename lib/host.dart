@@ -58,7 +58,8 @@ class Host {
   )?
   _assistantSearch;
 
-  static Future<bool> Function(String type, String id)? _assistantOpen;
+  static Future<bool> Function(String type, String id, String? imdbId)?
+  _assistantOpen;
 
   static void _listen() => _channel.setMethodCallHandler((call) async {
     if (call.method == 'goHome') _goHome?.call();
@@ -77,6 +78,7 @@ class Host {
       return await _assistantOpen?.call(
             a['type'] as String,
             a['id'] as String,
+            a['imdbId'] as String?,
           ) ??
           false;
     }
@@ -85,15 +87,19 @@ class Host {
 
   /// OK on an assistant hit that the Dart side opens as the home does:
   /// [type] 'games' with the game's id, or 'movie' or 'series' with the
-  /// title's TMDB id. True when something opened.
-  static set onAssistantOpen(Future<bool> Function(String type, String id) f) {
+  /// title's id in the source it came from, and its IMDb id when that source
+  /// gave one. True when something opened.
+  static set onAssistantOpen(
+    Future<bool> Function(String type, String id, String? imdbId) f,
+  ) {
     _assistantOpen = f;
     _listen();
   }
 
   /// The voice assistant (Assistant.kt) asking one of the home's sources:
-  /// [type] 'youtube' for now. Each hit is a map of title, sub, poster, uri,
-  /// webUri and package, as the overlay's cards and OK need them.
+  /// [type] 'youtube', 'games', or 'titles' for films and series from a
+  /// source other than TMDB ([what] is movie, series or any). Each hit is a
+  /// map of what the overlay's cards and OK need.
   static set onAssistantSearch(
     Future<List<Map<String, Object?>>> Function(
       String type,

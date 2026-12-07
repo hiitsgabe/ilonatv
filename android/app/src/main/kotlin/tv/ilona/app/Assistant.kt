@@ -168,9 +168,14 @@ object Assistant {
                         showHits(hits, title, say)
                         Thread { GeminiAssistant.speech(key, say, pt)?.let { play(it) } }.start()
                     }
-                    else -> {
+                    else -> if (TmdbSearch.usesTmdb(ctx)) {
                         val hits = TmdbSearch.search(ctx, search.query, search.type)
                         handler.post { showHits(hits, search.query, search.say) }
+                    } else {
+                        // JustWatch or Cinemeta live on the Dart side, as the home asks them.
+                        HostChannel.assistantSearch("titles", search.query, search.type) { hits ->
+                            if (hits == null) noEngine() else showHits(hits, search.query, search.say)
+                        }
                     }
                 }
                 if (search.type != "games" && search.say.isNotBlank())
@@ -253,7 +258,7 @@ object Assistant {
             return
         }
         hide("played")
-        HostChannel.assistantOpen(if (hit.isMovie) "movie" else "series", hit.tmdbId.toString())
+        HostChannel.assistantOpen(if (hit.isMovie) "movie" else "series", hit.titleId ?: hit.tmdbId.toString(), hit.imdbId)
     }
 
     /** A search/play answer: what to look for, where, how, and the line to speak. */

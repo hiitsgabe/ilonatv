@@ -29,6 +29,9 @@ data class SearchHit(
     val awayLogo: String? = null,
     val homeAbbr: String = "",
     val awayAbbr: String = "",
+    // A title from a source other than TMDB: its id there, and its IMDb id when known.
+    val titleId: String? = null,
+    val imdbId: String? = null,
 ) {
     /** A game: drawn as the home's game card, not a picture. */
     val isGame get() = id != null
@@ -42,6 +45,13 @@ data class SearchHit(
  */
 object TmdbSearch {
     private const val IMG = "https://image.tmdb.org/t/p/w342"
+
+    /** As Settings.source on the Dart side: the one chosen, else TMDB with a key, else JustWatch. */
+    fun usesTmdb(ctx: Context): Boolean {
+        val prefs = ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val chosen = prefs.getString("flutter.titleSource", "").orEmpty()
+        return if (chosen.isNotEmpty()) chosen == "tmdb" else !prefs.getString("flutter.tmdbKey", "").isNullOrBlank()
+    }
 
     /** [type] is "movie", "series" or "any". Up to 12 hits, most relevant first. Falls back to a broad search. */
     fun search(ctx: Context, query: String, type: String): List<SearchHit> {

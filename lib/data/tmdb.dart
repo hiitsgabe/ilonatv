@@ -6,9 +6,11 @@ import '../net.dart';
 import '../settings.dart';
 import '../store.dart';
 import 'justwatch.dart';
+import 'titles.dart';
 import 'media.dart';
 
-export 'justwatch.dart' show Genre, WatchProvider;
+export 'justwatch.dart' show Genre, JustWatchTitles, WatchProvider;
+export 'titles.dart' show TitleClient, inTurns;
 
 const _imageBase = 'https://image.tmdb.org/t/p';
 
@@ -96,7 +98,7 @@ extension on String {
 /// else. An answer that is not shaped like TMDB's fails later, in the parsing,
 /// with a plain error. A client is made for one refresh: it asks for each genre
 /// list once and keeps it.
-class TmdbClient {
+class TmdbClient extends TitleClient {
   final String key;
 
   /// A TMDB language tag, such as `en-US` or `pt-BR`.
@@ -131,19 +133,23 @@ class TmdbClient {
       _list('trending/${_kind(type)}/week', type);
 
   /// The most popular titles right now, 20 of them.
+  @override
   Future<List<MediaItem>> popular(MediaType type) =>
       _list('${_kind(type)}/popular', type);
 
   /// What TMDB suggests to a person who liked [item], 20 titles at most.
+  @override
   Future<List<MediaItem>> recommendations(MediaItem item) =>
       _list('${_kind(item.type)}/${item.id}/recommendations', item.type);
 
   /// TMDB's best rated titles of all time, 20 of them.
+  @override
   Future<List<MediaItem>> topRated(MediaType type) =>
       _list('${_kind(type)}/top_rated', type);
 
   /// Well rated titles that few people voted on (7.5 or more, between 200 and
   /// 2000 votes), the best first; 20 of them.
+  @override
   Future<List<MediaItem>> hiddenGems(MediaType type) =>
       _list('discover/${_kind(type)}', type, {
         'vote_average.gte': '7.5',
@@ -153,32 +159,15 @@ class TmdbClient {
       });
 
   /// The most popular titles of the genre [genreId], 20 of them.
+  @override
   Future<List<MediaItem>> discoverGenre(MediaType type, int genreId) => _list(
     'discover/${_kind(type)}',
     type,
     {'with_genres': '$genreId', 'sort_by': 'popularity.desc'},
   );
 
-  /// One film genre for [day], id and name: the ids in order, picked by the
-  /// day of the year, so it changes daily and is the same all day. Null when
-  /// TMDB lists none.
-  Future<(int, String)?> genreOfTheDay(DateTime day) async {
-    final names = await genres(MediaType.movie);
-    if (names.isEmpty) return null;
-    final ids = names.keys.toList()..sort();
-    // In UTC, so a daylight saving change does not shift the count.
-    final dayOfYear =
-        DateTime.utc(
-          day.year,
-          day.month,
-          day.day,
-        ).difference(DateTime.utc(day.year)).inDays +
-        1;
-    final id = ids[dayOfYear % ids.length];
-    return (id, names[id]!);
-  }
-
   /// The names of the genres by id, for films or for series.
+  @override
   Future<Map<int, String>> genres(MediaType type) async {
     final known = _genres[type];
     if (known != null) return known;
@@ -190,6 +179,7 @@ class TmdbClient {
   }
 
   /// Null when TMDB has none.
+  @override
   Future<String?> imdbId(MediaItem item) async {
     final json = await _get('${_kind(item.type)}/${item.id}/external_ids');
     final id = json['imdb_id'] as String?;
@@ -198,11 +188,13 @@ class TmdbClient {
 
   /// [item] under TMDB's id: as it is, or for a Stremio title (an IMDb id)
   /// the one [findByImdb] finds; null when TMDB has none.
+  @override
   Future<MediaItem?> known(MediaItem item) async =>
       item.id.startsWith('tt') ? findByImdb(item.imdbId ?? item.id) : item;
 
   /// The services where [item] (under TMDB's id) can be watched in
   /// [country], in subscription, free, then with-ads order.
+  @override
   Future<List<WatchProvider>> watchProviders(
     MediaItem item,
     String country,
@@ -223,6 +215,7 @@ class TmdbClient {
   }
 
   /// The film or series that TMDB has under an IMDb id; null if it has neither.
+  @override
   Future<MediaItem?> findByImdb(String imdbId) async {
     final json = await _get('find/$imdbId', {'external_source': 'imdb_id'});
     for (final (field, type) in [
@@ -237,6 +230,7 @@ class TmdbClient {
 
   /// A title by its TMDB [id], as the rows have it (its genre named); null
   /// when TMDB has no such title.
+  @override
   Future<MediaItem?> details(MediaType type, String id) async {
     final names = await genres(type);
     final json = await _get('${_kind(type)}/$id');
@@ -257,6 +251,7 @@ class TmdbClient {
   /// null when it has neither on YouTube. Videos in the client's language, in
   /// English and in none are asked for, and among those of a kind the client's
   /// language comes first, then TMDB's order.
+  @override
   Future<String?> trailer(MediaItem item) async {
     // TMDB keeps only videos in `language` unless told more.
     final lang = language.split('-').first;
@@ -279,6 +274,7 @@ class TmdbClient {
 
   /// The title's logo (the wordmark on its posters) as a w500 PNG URL, in the
   /// client's language if TMDB has one, else English, else any; null without.
+  @override
   Future<String?> logo(MediaItem item) async {
     final lang = language.split('-').first;
     final json = await _get('${_kind(item.type)}/${item.id}/images', {
@@ -296,6 +292,7 @@ class TmdbClient {
   }
 
   /// The titles TMDB finds for [query], 20 at most; no adult ones.
+  @override
   Future<List<MediaItem>> search(MediaType type, String query) => _list(
     'search/${_kind(type)}',
     type,
@@ -321,6 +318,7 @@ class TmdbClient {
   /// out at home in the last year; 20. Stremio finds sources for these, not
   /// for a film only in cinemas. When that list fails, the trending films
   /// already out at all.
+  @override
   Future<List<MediaItem>> trendingAtHome(DateTime today) async {
     final trending = await _list(
       'trending/movie/week',
@@ -360,6 +358,7 @@ class TmdbClient {
   }
 
   /// The week's trending series that have started by [today].
+  @override
   Future<List<MediaItem>> trendingStarted(DateTime today) => _list(
     'trending/tv/week',
     MediaType.series,
@@ -379,14 +378,6 @@ bool _out(Map r, DateTime today) {
   return date.isNotEmpty && date.compareTo(_day(today)) <= 0;
 }
 
-/// The first of each list, then the second of each, and so on; a list that runs
-/// out drops out of the turns.
-List<T> inTurns<T>(List<List<T>> lists) => [
-  for (var i = 0; lists.any((l) => i < l.length); i++)
-    for (final l in lists)
-      if (i < l.length) l[i],
-];
-
 /// An item as the highlight shows it, its logo's URL if it has one, and the
 /// services it can be watched on (asked only in streaming-apps mode).
 typedef About = ({MediaItem item, String? logo, List<WatchProvider> providers});
@@ -400,7 +391,11 @@ class TmdbSource extends ChangeNotifier {
   final Settings settings;
   final Store store;
   final Fetch _fetch;
-  final JustWatchClient _justWatch;
+  final Post _post;
+
+  /// In JustWatch mode its titles come under its own ids, as the rest of
+  /// that mode asks it by them.
+  JustWatchClient get _justWatch => JustWatchClient(_post, settings.justWatch);
   Timer? _timer;
 
   List<MediaItem> movies = [];
@@ -420,9 +415,8 @@ class TmdbSource extends ChangeNotifier {
     this.settings,
     this.store, {
     this._fetch = getJson,
-    Post post = postJson,
-  }) : _justWatch = JustWatchClient(post),
-       _rows = '' {
+    this._post = postJson,
+  }) : _rows = '' {
     _rows = _rowsNow;
     settings.addListener(_settingsChanged);
   }
@@ -432,7 +426,20 @@ class TmdbSource extends ChangeNotifier {
 
   /// Where the rows come from: the country and, per kind, [_from].
   String get _rowsNow =>
-      '${settings.country}/${_from(MediaType.movie)}/${_from(MediaType.series)}';
+      '${settings.justWatch ? 'justwatch/' : ''}${settings.country}/'
+      '${_from(MediaType.movie)}/${_from(MediaType.series)}';
+
+  /// Who the rows are asked of: the TMDB key, or the source without one;
+  /// empty for TMDB without a key.
+  String get _asker =>
+      settings.source == 'tmdb' ? settings.tmdbKey : settings.source;
+
+  bool get canAsk => settings.titlesReady;
+
+  /// What the per-title caches are kept under: TMDB's as they always were,
+  /// another source's apart, as its answers are about its own ids.
+  String get _cacheSource =>
+      settings.source == 'tmdb' ? '' : '${settings.source}/';
 
   /// Where the row of [type] comes from: `stremio` (Cinemeta's ranking) in
   /// Stremio mode; in streaming-apps mode the mapped services' ids,
@@ -457,7 +464,12 @@ class TmdbSource extends ChangeNotifier {
     _rows = rows;
     _abouts.clear();
     _known.clear();
-    if (settings.tmdbKey.isEmpty) return;
+    // TMDB chosen without a key: another source's rows go, and the home says
+    // a key is needed.
+    if (!canAsk) {
+      clear().ignore();
+      return;
+    }
     // Mapping one service after another: one refresh out, then one more for
     // the last mapping, not one each.
     if (_changing != null) {
@@ -499,7 +511,7 @@ class TmdbSource extends ChangeNotifier {
   Future<Map<String, dynamic>>? _providerEntries;
 
   String _rowKey(MediaType type, int? service, String? genre) =>
-      '$region|${settings.tmdbLanguage}|${_kind(type)}|'
+      '${settings.justWatch ? 'justwatch|' : ''}$region|${settings.tmdbLanguage}|${_kind(type)}|'
       '${service ?? _from(type)}|${genre ?? ''}';
 
   /// The JustWatch short names of the services a row of [type] is asked
@@ -525,7 +537,7 @@ class TmdbSource extends ChangeNotifier {
   /// What is popular now on [packages] (every service with none) and in
   /// [genre], as TMDB has each title.
   Future<List<MediaItem>> _charts(
-    TmdbClient tmdb,
+    TitleClient tmdb,
     MediaType type,
     List<String> packages,
     String? genre,
@@ -553,7 +565,7 @@ class TmdbSource extends ChangeNotifier {
   /// at a time; one TMDB fails on stays as JustWatch gave it. JustWatch's
   /// own backdrops looked poor on the TV; TMDB's are the other rows'.
   Future<List<MediaItem>> _asTmdb(
-    TmdbClient tmdb,
+    TitleClient tmdb,
     List<MediaItem> items,
   ) async {
     final out = List.of(items);
@@ -614,7 +626,7 @@ class TmdbSource extends ChangeNotifier {
         if (!age.isNegative && age < _every) return;
       }
     } catch (_) {}
-    if (settings.tmdbKey.isEmpty) return;
+    if (!canAsk) return;
     // The service's JustWatch name comes with the list; a service the
     // region's list no longer has gets no row (the home shows All). A genre
     // alone needs no service.
@@ -632,12 +644,14 @@ class TmdbSource extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Whether TMDB can be asked about [item]: a film or series under a TMDB
-  /// id or an IMDb one (Stremio's), with a key to ask with.
+  /// Whether the source can be asked about [item]: a film or series under a
+  /// TMDB id or an IMDb one (Stremio's), or any in JustWatch mode.
   bool _asks(MediaItem item) =>
-      settings.tmdbKey.isNotEmpty &&
+      canAsk &&
       (item.type == MediaType.movie || item.type == MediaType.series) &&
-      (item.id.startsWith('tt') || int.tryParse(item.id) != null);
+      (item.id.startsWith('tt') ||
+          int.tryParse(item.id) != null ||
+          settings.justWatch);
 
   /// What the highlight shows of [item]: the item with TMDB's year, genre,
   /// rating and synopsis where it had none (a Stremio title, found by its
@@ -725,7 +739,7 @@ class TmdbSource extends ChangeNotifier {
   /// An answer, or a failure, for a key or a language that is no longer the
   /// one in Settings is dropped.
   Future<void> refresh({bool force = false}) async {
-    final key = settings.tmdbKey;
+    final key = _asker;
     if (key.isEmpty) {
       _setError(TmdbError.noKey);
       return;
@@ -749,7 +763,7 @@ class TmdbSource extends ChangeNotifier {
           return;
         }
       }
-      final client = TmdbClient(key, language, fetch: _fetch);
+      final client = this.client;
       // The genres first; the rows below reuse them.
       final movieGenres = await client.genres(MediaType.movie);
       final tvGenres = await client.genres(MediaType.series);
@@ -797,7 +811,7 @@ class TmdbSource extends ChangeNotifier {
     }
     // The key, the language or where the rows come from changed while the
     // calls were out.
-    if (settings.tmdbKey != key ||
+    if (_asker != key ||
         settings.tmdbLanguage != language ||
         _rowsNow != rows) {
       return;
@@ -870,14 +884,17 @@ class TmdbSource extends ChangeNotifier {
   /// is popular on the mapped services of [known], or [otherwise] (TMDB's
   /// trending), also when JustWatch fails or has nothing for them.
   Future<List<MediaItem>> _row(
-    TmdbClient client,
+    TitleClient client,
     MediaType type,
     DateTime today,
     List<WatchProvider> known,
     Future<List<MediaItem>> Function() otherwise,
   ) async {
     final from = _from(type);
-    if (from == 'stremio') return _popular(client, type, today, otherwise);
+    // Cinemeta's ranking comes back through TMDB's lookup by IMDb id.
+    if (from == 'stremio' && settings.source == 'tmdb') {
+      return _popular(client, type, today, otherwise);
+    }
     final packages = _packages(type, null, known);
     if (packages.isEmpty) return otherwise();
     try {
@@ -892,7 +909,7 @@ class TmdbSource extends ChangeNotifier {
   /// IMDb id: TMDB's language, images and ids. [otherwise] when Cinemeta does
   /// not answer or TMDB knows none of them.
   Future<List<MediaItem>> _popular(
-    TmdbClient client,
+    TitleClient client,
     MediaType type,
     DateTime today,
     Future<List<MediaItem>> Function() otherwise,
@@ -925,7 +942,7 @@ class TmdbSource extends ChangeNotifier {
   /// the popular films and series, in turn. A title that is among [taken] (the
   /// keys on the other rows) or came before is left out.
   Future<List<MediaItem>> _recommended(
-    TmdbClient client,
+    TitleClient client,
     Set<String> taken,
   ) async {
     List<MediaItem> pick(List<List<MediaItem>> lists) {
@@ -964,7 +981,7 @@ class TmdbSource extends ChangeNotifier {
   /// answer for a key or a language that changed meanwhile is dropped, as in
   /// [refresh].
   Future<void> refreshRecommended() async {
-    final key = settings.tmdbKey;
+    final key = _asker;
     if (key.isEmpty || movies.isEmpty && series.isEmpty) return;
     // ponytail: the language of Settings, even if the rows came in another; a
     // language switch is followed by a forced refresh that redoes all three.
@@ -973,16 +990,13 @@ class TmdbSource extends ChangeNotifier {
     List<MediaItem>? newRecommended;
     var failure = TmdbError.network;
     try {
-      newRecommended = await _recommended(
-        TmdbClient(key, language, fetch: _fetch),
-        {
-          for (final i in [...movies, ...series]) i.key,
-        },
-      );
+      newRecommended = await _recommended(client, {
+        for (final i in [...movies, ...series]) i.key,
+      });
     } on TmdbError catch (e) {
       failure = e;
     } catch (_) {}
-    if (settings.tmdbKey != key ||
+    if (_asker != key ||
         settings.tmdbLanguage != language ||
         _rowsNow != rows) {
       return;
@@ -1005,9 +1019,10 @@ class TmdbSource extends ChangeNotifier {
   Future<void> testKey(String key) =>
       TmdbClient(key, 'en-US', fetch: _fetch).genres(MediaType.movie);
 
-  /// A client for the key and the language in Settings now.
-  TmdbClient get client =>
-      TmdbClient(settings.tmdbKey, settings.tmdbLanguage, fetch: _fetch);
+  /// A client for the source, the key and the language in Settings now.
+  TitleClient get client => settings.justWatch
+      ? JustWatchTitles(settings.country, settings.language, _post)
+      : TmdbClient(settings.tmdbKey, settings.tmdbLanguage, fetch: _fetch);
 
   /// Refreshes at once, if due, and then every 6 hours. Safe to call again.
   void start() {
@@ -1032,20 +1047,18 @@ class TmdbSource extends ChangeNotifier {
     String? answer;
     try {
       final known = await store.read(_imdbCache) ?? <String, dynamic>{};
-      if (known[item.key] case {
-        'imdbId': String? id,
-        'savedAt': String saved,
-      }) {
+      final entry = '$_cacheSource${item.key}';
+      if (known[entry] case {'imdbId': String? id, 'savedAt': String saved}) {
         answer = id;
         final at = DateTime.tryParse(saved);
         final age = at == null ? null : DateTime.now().difference(at);
         if (age != null && !age.isNegative && age < _imdbEvery) return id;
       }
-      if (settings.tmdbKey.isEmpty) return answer;
+      if (!canAsk) return answer;
       answer = await client.imdbId(item);
       // ponytail: old entries stay in the file; prune them if it ever grows
       // into a nuisance (an entry is about 80 bytes).
-      known[item.key] = {
+      known[entry] = {
         'imdbId': answer,
         'savedAt': DateTime.now().toUtc().toIso8601String(),
       };
@@ -1066,7 +1079,7 @@ class TmdbSource extends ChangeNotifier {
     if (item.type != MediaType.movie && item.type != MediaType.series) {
       return const [];
     }
-    final key = '${settings.country}/${item.key}';
+    final key = '$_cacheSource${settings.country}/${item.key}';
     var answer = const <WatchProvider>[];
     try {
       final cache = await store.read(_providersCache) ?? <String, dynamic>{};
@@ -1076,7 +1089,7 @@ class TmdbSource extends ChangeNotifier {
         final age = at == null ? null : DateTime.now().difference(at);
         if (age != null && !age.isNegative && age < _imdbEvery) return answer;
       }
-      if (settings.tmdbKey.isEmpty) return answer;
+      if (!canAsk) return answer;
       final tmdbItem = known ?? await client.known(item);
       answer = tmdbItem == null
           ? const []

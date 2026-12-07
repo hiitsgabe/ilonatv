@@ -64,7 +64,7 @@ Future<(Settings, Sources)> _setUp(
         },
       );
   SharedPreferences.setMockInitialValues(prefs);
-  final s = await Settings.load();
+  final s = (await Settings.load())..titleSource = 'tmdb';
   final store = MemStore();
   final sources = Sources(
     weather: WeatherSource(s, store, fetch: fake({}).call),
@@ -249,6 +249,26 @@ void main() {
     expect(_row('Movies'), findsOneWidget);
     expect(_row('YouTube'), findsNothing);
     expect(find.text(t('wizNeedsKey')), findsOneWidget);
+  });
+
+  testWidgets('JustWatch hides the key and says its results are worse; '
+      'TMDB brings the key back', (tester) async {
+    await _app(tester, {});
+    for (var i = 0; i < 2; i++) {
+      await _press(tester, 'Continue');
+    }
+    expect(find.text(t('tmdbKey')), findsOneWidget);
+    await _press(tester, t('sourceJustWatch'));
+    expect(find.text(t('tmdbKey')), findsNothing);
+    expect(find.text('How to get a key'), findsNothing);
+    expect(find.text(t('sourceJustWatchNote')), findsOneWidget);
+    expect(
+      (await SharedPreferences.getInstance()).getString('titleSource'),
+      'justwatch',
+    );
+    await _press(tester, t('sourceTmdb'));
+    expect(find.text(t('tmdbKey')), findsOneWidget);
+    expect(find.text(t('sourceTmdbNote')), findsOneWidget);
   });
 
   testWidgets('how to get a TMDB key opens and closes under its row', (
