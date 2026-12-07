@@ -99,6 +99,17 @@ class FakeAdb extends Adb {
     return keyOk;
   }
 
+  final installs = <String>[];
+  String? installResult;
+  Completer<void>? installGate;
+
+  @override
+  Future<String?> install(String path) async {
+    installs.add(path);
+    await installGate?.future;
+    return installResult;
+  }
+
   @override
   Future<void> close() async => closes++;
 }
@@ -1047,6 +1058,161 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byType(PairPage), findsOneWidget);
     expect(find.text(t0('certChanged')), findsOneWidget);
+  });
+
+  group('Install APK', () {
+    Future<FakeAdb> openWith(
+      WidgetTester t,
+      String? picked, {
+      String? result,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      client = Fake();
+      final adb = FakeAdb()..installResult = result;
+      tvs = Tvs();
+      await t.pumpWidget(
+        MaterialApp(
+          home: RemotePage(
+            tv: tv,
+            client: client,
+            tvs: tvs,
+            adb: adb,
+            pickApk: () async => picked,
+          ),
+        ),
+      );
+      client.events$.add(modern);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(t0('installApk')));
+      return adb;
+    }
+
+    testWidgets('connects ADB, installs the picked file and says so', (
+      t,
+    ) async {
+      final adb = await openWith(t, '/cache/x/My App.apk');
+      await t.pumpAndSettle();
+      expect(adb.hosts, ['1.2.3.4:5555']);
+      expect(adb.installs, ['/cache/x/My App.apk']);
+      expect(
+        find.text(t0('apkInstalled').replaceAll('{name}', 'My App.apk')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('what pm install refuses is said plainly', (t) async {
+      final adb = await openWith(
+        t,
+        '/a.apk',
+        result: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: x]',
+      );
+      await t.pumpAndSettle();
+      expect(adb.installs, ['/a.apk']);
+      expect(find.text(t0('apkSignedOther')), findsOneWidget);
+    });
+
+    testWidgets('a TV that refuses ADB gets nothing installed', (t) async {
+      SharedPreferences.setMockInitialValues({});
+      client = Fake();
+      final adb = FakeAdb()..connects.add(AdbResult.unauthorized);
+      tvs = Tvs();
+      await t.pumpWidget(
+        MaterialApp(
+          home: RemotePage(
+            tv: tv,
+            client: client,
+            tvs: tvs,
+            adb: adb,
+            pickApk: () async => '/a.apk',
+          ),
+        ),
+      );
+      client.events$.add(modern);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(t0('installApk')));
+      await t.pumpAndSettle();
+      expect(adb.installs, isEmpty);
+      expect(find.text(t0('adbDenied')), findsOneWidget);
+    });
+
+    testWidgets('leaving the app mid-install keeps the install going', (
+      t,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      client = Fake();
+      final gate = Completer<void>();
+      final adb = FakeAdb()..installGate = gate;
+      tvs = Tvs();
+      await t.pumpWidget(
+        MaterialApp(
+          home: RemotePage(
+            tv: tv,
+            client: client,
+            tvs: tvs,
+            adb: adb,
+            pickApk: () async => '/a.apk',
+          ),
+        ),
+      );
+      client.events$.add(modern);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(t0('installApk')));
+      await t.pump();
+      await t.pump();
+      expect(adb.installs, ['/a.apk']);
+      for (final s in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      expect(adb.closes, 0);
+      gate.complete();
+      await t.pump();
+      await t.pump();
+      expect(
+        find.text(t0('apkInstalled').replaceAll('{name}', 'a.apk')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a picker that fails says so', (t) async {
+      SharedPreferences.setMockInitialValues({});
+      client = Fake();
+      tvs = Tvs();
+      await t.pumpWidget(
+        MaterialApp(
+          home: RemotePage(
+            tv: tv,
+            client: client,
+            tvs: tvs,
+            adb: FakeAdb(),
+            pickApk: () async => throw PlatformException(code: 'x'),
+          ),
+        ),
+      );
+      client.events$.add(modern);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('more')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(t0('installApk')));
+      await t.pumpAndSettle();
+      expect(find.text(t0('apkPickFailed')), findsOneWidget);
+    });
+
+    testWidgets('no file picked, nothing happens', (t) async {
+      final adb = await openWith(t, null);
+      await t.pumpAndSettle();
+      expect(adb.hosts, isEmpty);
+      expect(adb.installs, isEmpty);
+    });
   });
 
   testWidgets('Back and Home are labelled in the language', (t) async {

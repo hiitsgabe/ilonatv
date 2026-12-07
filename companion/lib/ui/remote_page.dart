@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ilonatv_protocol/ilonatv_protocol.dart';
@@ -30,7 +31,12 @@ class RemotePage extends StatefulWidget {
     this.onUpdate,
     this.adb,
     this.clientFor,
+    this.pickApk,
   });
+
+  /// The APK's path; null when the person picked none. The system picker by
+  /// default.
+  final Future<String?> Function()? pickApk;
 
   /// For the device picker's other TVs.
   final ClientFor? clientFor;
@@ -59,6 +65,8 @@ class _RemotePageState extends State<RemotePage> {
   int _fails = 0;
   bool _forgetting = false;
   bool _seeking = false;
+
+  String? _apk;
   final _queue = <RemoteKey>[];
   bool _sending = false;
   String? _latest;
@@ -158,7 +166,10 @@ class _RemotePageState extends State<RemotePage> {
 
   // The phone app went away: no connection held open behind it.
   void _adbPause() {
+    // Leaving the app mid-install would kill the install with the connection.
+    if (_apk != null) return;
     _adbGen++;
+    _connecting = null;
     if (_adbUsed) _adb.close();
     _adbUsed = false;
     setState(() {
@@ -168,8 +179,14 @@ class _RemotePageState extends State<RemotePage> {
     });
   }
 
-  Future<void> _adbConnect() async {
-    if (_adbBusy || _adbUp || !mounted) return;
+  // One connect at a time; a second caller (Install APK, after the picker's
+  // resume started one) waits for it.
+  Future<void>? _connecting;
+  Future<void> _adbConnect() =>
+      _connecting ??= _connectOnce().whenComplete(() => _connecting = null);
+
+  Future<void> _connectOnce() async {
+    if (_adbUp || !mounted) return;
     setState(() => _adbBusy = true);
     _adbUsed = true;
     final gen = _adbGen;
@@ -452,6 +469,79 @@ class _RemotePageState extends State<RemotePage> {
       ? Tones.ok
       : cs.onSurfaceVariant;
 
+  static Future<String?> _pickApk() async {
+    final r = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['apk'],
+    );
+    return r?.files.single.path;
+  }
+
+  void _say(String s) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+
+  Future<void> _installApk() async {
+    final String? path;
+    try {
+      path = await (widget.pickApk ?? _pickApk)();
+    } on PlatformException {
+      if (mounted) _say(t('apkPickFailed'));
+      return;
+    }
+    if (path == null) return;
+    try {
+      if (mounted) await _sendApk(path);
+    } finally {
+      // The system picker's copy, in the app's cache on Android: it can be
+      // hundreds of MB, whatever became of the install.
+      if (widget.pickApk == null && !isDesktop) {
+        FilePicker.platform.clearTemporaryFiles().ignore();
+      }
+    }
+  }
+
+  Future<void> _sendApk(String path) async {
+    final name = Uri.file(path).pathSegments.last;
+    if (!_adbUp) {
+      if (!await ensureAdbTools(context, _adb) || !mounted) return;
+      setState(() => _apk = name);
+      await _adbConnect();
+      if (!mounted) return;
+      if (!_adbUp) {
+        setState(() => _apk = null);
+        return _say(
+          t(_adbFail == AdbResult.unauthorized ? 'adbDenied' : 'adbHow'),
+        );
+      }
+    }
+    setState(() => _apk = name);
+    var timedOut = false;
+    // As long as the desktop adb gives `install` itself.
+    final err = await _adb
+        .install(path)
+        .timeout(
+          const Duration(minutes: 3),
+          onTimeout: () {
+            timedOut = true;
+            _adb.close();
+            return '';
+          },
+        );
+    if (!mounted) return;
+    setState(() {
+      _apk = null;
+      if (timedOut) {
+        _adbUp = false;
+        _adbTried = false;
+      }
+    });
+    _say(switch (err) {
+      null => t('apkInstalled').replaceAll('{name}', name),
+      _ when timedOut => t('apkTooLong'),
+      _ => apkError(err),
+    });
+  }
+
   Widget? _strip() {
     final i = _info;
     if (_unreachable) {
@@ -471,6 +561,21 @@ class _RemotePageState extends State<RemotePage> {
             label: Text(t('retry')),
           ),
         ],
+      );
+    }
+    if (_apk case final apk?) {
+      return Strip(
+        kind: StripKind.info,
+        icon: Icons.install_mobile,
+        text: t('apkInstalling').replaceAll('{name}', apk),
+        sub: _adbUp ? null : t('apkAllow'),
+        action: const Padding(
+          padding: EdgeInsets.all(8),
+          child: SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
       );
     }
     if (_adbNote && !_adbUp) {
@@ -598,6 +703,7 @@ class _RemotePageState extends State<RemotePage> {
             onSelected: (v) => switch (v) {
               'buttons' => _setMode(false),
               'swipe' => _setMode(true),
+              'apk' => _installApk(),
               _ => _setHaptics(!_haptics),
             },
             itemBuilder: (_) => [
@@ -619,6 +725,16 @@ class _RemotePageState extends State<RemotePage> {
                   child: Text(t('vibration')),
                 ),
               ],
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'apk',
+                enabled: _apk == null,
+                child: ListTile(
+                  leading: const Icon(Icons.install_mobile),
+                  title: Text(t('installApk')),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
             ],
           ),
         ],
@@ -1116,4 +1232,18 @@ class _TouchPadState extends State<_TouchPad> {
       ),
     );
   }
+}
+
+String apkError(String err) {
+  for (final (code, key) in [
+    ('INSTALL_FAILED_UPDATE_INCOMPATIBLE', 'apkSignedOther'),
+    ('INSTALL_FAILED_VERSION_DOWNGRADE', 'apkDowngrade'),
+    ('INSTALL_FAILED_OLDER_SDK', 'apkOldAndroid'),
+    ('INSTALL_FAILED_NO_MATCHING_ABIS', 'apkAbi'),
+    ('INSTALL_PARSE_FAILED', 'apkInvalid'),
+    ('INSTALL_FAILED_INSUFFICIENT_STORAGE', 'apkNoSpace'),
+  ]) {
+    if (err.contains(code)) return t(key);
+  }
+  return t('instFailed').replaceAll('{why}', err);
 }
