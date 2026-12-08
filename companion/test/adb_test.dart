@@ -110,20 +110,23 @@ void main() {
     expect(adbKeycodes.keys, containsAll(RemoteKey.values));
   });
 
-  test('key sends the keycode; false when the shell fails', () async {
+  test('keys go as their keycodes in one call; false when the shell '
+      'fails', () async {
     answer = (_) => null;
-    expect(await Adb().key(RemoteKey.right), isTrue);
-    expect(calls.single.method, 'key');
-    expect(calls.single.arguments, {'code': 22});
+    expect(await Adb().send([RemoteKey.right, RemoteKey.volumeUp]), isTrue);
+    expect(calls.single.method, 'keys');
+    expect(calls.single.arguments, {
+      'codes': [22, 24],
+    });
     answer = (_) => throw PlatformException(code: 'adb', message: 'closed');
-    expect(await Adb().key(RemoteKey.ok), isFalse);
+    expect(await Adb().send([RemoteKey.ok]), isFalse);
   });
 
-  testWidgets('a key with no answer in 3 s is false', (tester) async {
+  testWidgets('keys with no answer in 6 s are false', (tester) async {
     answer = (_) => Completer<void>().future;
     bool? got;
-    Adb().key(RemoteKey.up).then((r) => got = r);
-    await tester.pump(const Duration(seconds: 2));
+    Adb().send([RemoteKey.up]).then((r) => got = r);
+    await tester.pump(const Duration(seconds: 5));
     expect(got, isNull);
     await tester.pump(const Duration(seconds: 2));
     expect(got, isFalse);

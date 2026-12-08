@@ -16,19 +16,24 @@ class FakeProcesses {
   /// A command that never exits by itself.
   bool Function(List<String> args) hangs = (_) => false;
 
+  /// What a hanging command prints for each line written to it, as a shell
+  /// does; null prints nothing.
+  String? Function(String line) talk = (_) => null;
+
   Future<Process> start(String exe, List<String> args) async {
     started.add([exe, ...args]);
     final r = reply(args) ?? (exitCode, '');
-    final p = FakeProcess(r.$2, hangs(args) ? null : r.$1);
+    final hang = hangs(args);
+    final p = FakeProcess(r.$2, hang ? null : r.$1, talk: hang ? talk : null);
     live.add(p);
     return p;
   }
 }
 
 class FakeProcess implements Process {
-  FakeProcess(String output, int? code) {
+  FakeProcess(String output, int? code, {this.talk}) {
     _out.add(utf8.encode(output));
-    _out.close();
+    if (talk == null) _out.close();
     _err.close();
     if (code != null) _exit.complete(code);
     stdin = IOSink(_StdinSink(this));
@@ -38,6 +43,7 @@ class FakeProcess implements Process {
   final _err = StreamController<List<int>>();
   final _exit = Completer<int>();
   final written = <String>[];
+  final String? Function(String line)? talk;
   bool killed = false;
   bool brokenPipe = false;
 
@@ -78,7 +84,11 @@ class _StdinSink implements StreamConsumer<List<int>> {
   Future<void> addStream(Stream<List<int>> stream) async {
     await for (final chunk in stream) {
       if (p.brokenPipe) throw const SocketException('Broken pipe');
-      p.written.add(utf8.decode(chunk));
+      final line = utf8.decode(chunk);
+      p.written.add(line);
+      if (p.talk?.call(line) case final String out) {
+        p._out.add(utf8.encode(out));
+      }
     }
   }
 

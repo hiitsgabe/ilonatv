@@ -56,6 +56,7 @@ class DesktopAdb implements AdbBackend {
 
   String? _serial;
   Process? _keys;
+  Completer<void>? _ran;
   int _gen = 0;
   final _running = <Process>{};
 
@@ -158,24 +159,37 @@ class DesktopAdb implements AdbBackend {
 
   // Android's keycodes are well under 1000; anything else is not a key.
   @override
-  Future<bool> key(int code) async {
-    if (code < 0 || code > 999) return false;
+  Future<bool> keys(List<int> codes) async {
+    if (codes.isEmpty || codes.any((c) => c < 0 || c > 999)) return false;
+    final cmd = 'input keyevent ${codes.join(' ')} >/dev/null 2>&1; echo k\n';
     for (var attempt = 0; attempt < 2; attempt++) {
       final shell = _keys ?? await _openKeys();
       if (shell == null) return false;
+      final ran = _ran = Completer<void>()..future.ignore();
       try {
-        shell.stdin.write('input keyevent $code\n');
+        shell.stdin.write(cmd);
         await shell.stdin.flush().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        _dropKeys(shell);
+        continue;
+      }
+      try {
+        await ran.future.timeout(const Duration(seconds: 5));
         return true;
       } catch (_) {
-        if (_keys == shell) _keys = null;
-        shell.kill();
+        _dropKeys(shell);
+        return false;
       }
     }
     return false;
   }
 
-  // One shell for every key, its output dropped so nothing waits on a reader.
+  void _dropKeys(Process shell) {
+    if (_keys == shell) _keys = null;
+    shell.kill();
+  }
+
+  // One shell for every key; it says `k` once each line of keys ran.
   Future<Process?> _openKeys() async {
     final s = _serial, exe = tools.adbPath();
     if (s == null || exe == null) return null;
@@ -185,13 +199,21 @@ class DesktopAdb implements AdbBackend {
     } on ProcessException {
       return null;
     }
-    p.stdout.drain<void>();
+    p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
+      l,
+    ) {
+      if (l.trim() != 'k' || _keys != p) return;
+      _ran?.complete();
+      _ran = null;
+    });
     p.stderr.drain<void>();
     p.stdin.done.catchError((_) {});
     p.exitCode.then((_) {
-      if (_keys == p) _keys = null;
+      if (_keys != p) return;
+      _keys = null;
+      _ran?.completeError(const ProcessException('adb', ['shell'], 'ended'));
+      _ran = null;
     });
-    p.stdin.write('exec >/dev/null 2>&1\n');
     return _keys = p;
   }
 

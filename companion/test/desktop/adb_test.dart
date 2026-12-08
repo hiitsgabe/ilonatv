@@ -189,25 +189,39 @@ void main() {
     expect(procs.live.last.killed, isTrue);
   });
 
-  test('keys go through one shell kept open, as int lines', () async {
+  test('keys go through one shell kept open, each line once the TV ran '
+      'it', () async {
     final adb = await connected();
     procs.hangs = (a) => a.last == 'shell';
-    expect(await adb.key(22), isTrue);
-    expect(await adb.key(23), isTrue);
+    procs.talk = (_) => 'k\n';
+    expect(await adb.keys([22]), isTrue);
+    expect(await adb.keys([23, 23, 23]), isTrue);
     expect(ran(), [
       ['-s', '10.0.0.5:5555', 'shell'],
     ]);
-    expect(
-      procs.live.single.written.join(),
-      'exec >/dev/null 2>&1\ninput keyevent 22\ninput keyevent 23\n',
-    );
+    expect(procs.live.single.written, [
+      'input keyevent 22 >/dev/null 2>&1; echo k\n',
+      'input keyevent 23 23 23 >/dev/null 2>&1; echo k\n',
+    ]);
   });
+
+  test(
+    'keys whose shell ends before the TV said it ran them are false',
+    () async {
+      final adb = await connected();
+      procs.hangs = (a) => a.last == 'shell';
+      final got = adb.keys([22]);
+      await Future<void>.delayed(Duration.zero);
+      procs.live.single.die();
+      expect(await got, isFalse);
+    },
+  );
 
   test('a key code outside Android\'s range is refused', () async {
     final adb = await connected();
     procs.hangs = (a) => a.last == 'shell';
     for (final code in [-1, 1000, 1 << 40]) {
-      expect(await adb.key(code), isFalse, reason: '$code');
+      expect(await adb.keys([code]), isFalse, reason: '$code');
     }
     expect(procs.started, isEmpty);
   });
@@ -215,11 +229,15 @@ void main() {
   test('a shell that died gets one fresh one', () async {
     final adb = await connected();
     procs.hangs = (a) => a.last == 'shell';
-    expect(await adb.key(19), isTrue);
+    procs.talk = (_) => 'k\n';
+    expect(await adb.keys([19]), isTrue);
     procs.live.single.die();
-    expect(await adb.key(20), isTrue);
+    expect(await adb.keys([20]), isTrue);
     expect(ran(), hasLength(2));
-    expect(procs.live.last.written.last, 'input keyevent 20\n');
+    expect(
+      procs.live.last.written.last,
+      'input keyevent 20 >/dev/null 2>&1; echo k\n',
+    );
   });
 
   test(
@@ -269,7 +287,8 @@ void main() {
   test('close ends the key shell and disconnects', () async {
     final adb = await connected();
     procs.hangs = (a) => a.last == 'shell';
-    await adb.key(3);
+    procs.talk = (_) => 'k\n';
+    await adb.keys([3]);
     final shell = procs.live.single;
     procs.hangs = (_) => false;
     await adb.close();
@@ -354,8 +373,12 @@ void main() {
       expect(await adb.connect('10.0.0.5', 5555), AdbResult.ok);
       expect(await adb.knows('10.0.0.5'), isTrue);
       procs.hangs = (a) => a.last == 'shell';
-      expect(await adb.key(RemoteKey.right), isTrue);
-      expect(procs.live.last.written.last, 'input keyevent 22\n');
+      procs.talk = (_) => 'k\n';
+      expect(await adb.send([RemoteKey.right]), isTrue);
+      expect(
+        procs.live.last.written.last,
+        'input keyevent 22 >/dev/null 2>&1; echo k\n',
+      );
       expect(calls, isEmpty);
     });
 
@@ -363,7 +386,7 @@ void main() {
       for (final os in [TargetPlatform.macOS, TargetPlatform.windows]) {
         debugDefaultTargetPlatformOverride = os;
         // Not connected: false straight away, and the channel never asked.
-        expect(await Adb().key(RemoteKey.ok), isFalse);
+        expect(await Adb().send([RemoteKey.ok]), isFalse);
       }
       expect(calls, isEmpty);
     });

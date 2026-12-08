@@ -75,7 +75,9 @@ abstract interface class AdbBackend {
   /// Android 11+'s Wireless debugging pairing; null when paired, else why.
   Future<String?> pair(String host, int port, String code);
   Future<ShellResult> shell(String cmd);
-  Future<bool> key(int code);
+
+  /// True once the TV ran [codes], all in one `input keyevent`.
+  Future<bool> keys(List<int> codes);
 
   /// Null when installed, else why not.
   Future<String?> install(String path);
@@ -138,9 +140,11 @@ class Adb {
 
   Future<ShellResult> shell(String cmd) => _b.shell(cmd);
 
-  /// False when the connection is gone, or after 3 s, so a stuck connection
-  /// never holds up the keys behind it.
-  Future<bool> key(RemoteKey k) => _b.key(adbKeycodes[k]!);
+  /// True once the TV ran them: `input` is slow to start on a TV, so the
+  /// presses made while one runs go together in the next. False when the
+  /// connection is gone, or after 6 s, so a stuck one never holds up the rest.
+  Future<bool> send(List<RemoteKey> ks) =>
+      _b.keys([for (final k in ks) adbKeycodes[k]!]);
 
   Future<String?> install(String path) => _b.install(path);
 
@@ -199,11 +203,11 @@ class _ChannelAdb implements AdbBackend {
 
   /// Through one shell kept open on the connection.
   @override
-  Future<bool> key(int code) async {
+  Future<bool> keys(List<int> codes) async {
     try {
       await _channel
-          .invokeMethod<void>('key', {'code': code})
-          .timeout(const Duration(seconds: 3));
+          .invokeMethod<void>('keys', {'codes': codes})
+          .timeout(const Duration(seconds: 6));
       return true;
     } on PlatformException {
       return false;

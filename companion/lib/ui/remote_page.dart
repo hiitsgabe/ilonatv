@@ -68,7 +68,9 @@ class _RemotePageState extends State<RemotePage> {
 
   String? _apk;
   final _queue = <RemoteKey>[];
+  var _sent = const <RemoteKey>[];
   bool _sending = false;
+  final _pending = ValueNotifier<List<RemoteKey>>(const []);
   String? _latest;
   late final Adb _adb = widget.adb ?? Adb();
   bool _adbUsed = false;
@@ -124,6 +126,7 @@ class _RemotePageState extends State<RemotePage> {
     }
     _seeking ? widget.tvs.removeListener(_moved) : widget.tvs.release();
     _step.dispose();
+    _pending.dispose();
     _sub?.cancel();
     _retry?.cancel();
     _life.dispose();
@@ -200,8 +203,8 @@ class _RemotePageState extends State<RemotePage> {
     });
   }
 
-  Future<bool> _sendAdb(RemoteKey k, {bool note = true}) async {
-    if (_adbUp && await _adb.key(k)) return true;
+  Future<bool> _sendAdb(List<RemoteKey> ks, {bool note = true}) async {
+    if (_adbUp && await _adb.send(ks)) return true;
     if (mounted) {
       setState(() {
         _adbUp = false;
@@ -324,6 +327,7 @@ class _RemotePageState extends State<RemotePage> {
 
   /// A [repeat] (a held arrow, the rocker) waits for the queue to empty, so
   /// keys never pile up behind a slow TV and run on after the finger lifts.
+  /// Keys for ADB wait for the TV to run the ones before, then go together.
   Future<void> _press(RemoteKey k, {bool repeat = false}) async {
     if (_queue.length >= 3 || (repeat && _queue.isNotEmpty)) return;
     if (_haptics && !isDesktop) {
@@ -332,32 +336,55 @@ class _RemotePageState extends State<RemotePage> {
           : HapticFeedback.selectionClick();
     }
     _queue.add(k);
+    _showPending();
     if (_sending) return;
     _sending = true;
     while (_queue.isNotEmpty && mounted) {
-      final k = _queue.removeAt(0);
       final i = _info;
       final outside = i?.keysOutside;
       // Before the first state event nothing is known: the TV's server first.
-      if (i != null &&
-          useAdb(k, inFront: i.inFront, keysOutside: outside, adbUp: _adbUp)) {
+      bool viaAdb(RemoteKey k) =>
+          i != null &&
+          useAdb(k, inFront: i.inFront, keysOutside: outside, adbUp: _adbUp);
+      final run = _queue.takeWhile(viaAdb).toList();
+      if (run.isNotEmpty) {
+        _take(run.length);
+        if (await _sendAdb(run, note: !i!.inFront)) continue;
         // A media key that ADB dropped still has the TV's own way.
-        if (await _sendAdb(k, note: !i.inFront) || !mediaKeys.contains(k)) {
-          continue;
+        for (final m in run.where(mediaKeys.contains)) {
+          await _handle(await widget.client.key(m));
         }
+        continue;
       }
+      final k = _take(1, slow: false).single;
       final r = await widget.client.key(k);
       // The TV left Ilona TV before its event said so; ADB is the way, so no
       // Open Ilona TV on top of its note.
       if (r is NotInFront &&
           outside != null &&
           useAdb(k, inFront: false, keysOutside: outside, adbUp: _adbUp)) {
-        await _sendAdb(k);
+        await _sendAdb([k]);
         continue;
       }
       await _handle(r);
     }
     _sending = false;
+    _sent = const [];
+    _showPending();
+  }
+
+  // What ADB runs counts as pending until the TV ran it; the TV's server is
+  // quick, so its key in flight does not.
+  List<RemoteKey> _take(int n, {bool slow = true}) {
+    final ks = _queue.sublist(0, n);
+    _queue.removeRange(0, n);
+    _sent = slow ? ks : const [];
+    _showPending();
+    return ks;
+  }
+
+  void _showPending() {
+    if (mounted) _pending.value = [..._sent, ..._queue];
   }
 
   // The computer's keyboard as the remote's pad.
@@ -755,12 +782,22 @@ class _RemotePageState extends State<RemotePage> {
                   Focus(
                     autofocus: isDesktop,
                     onKeyEvent: isDesktop ? _keyEvent : null,
-                    child: _Controls(
-                      dim: _unreachable,
-                      swipe: _swipe,
-                      media: _media,
-                      onKey: _press,
-                      onKeyboard: _keyboard,
+                    child: Stack(
+                      children: [
+                        _Controls(
+                          dim: _unreachable,
+                          swipe: _swipe,
+                          media: _media,
+                          onKey: _press,
+                          onKeyboard: _keyboard,
+                        ),
+                        Positioned(
+                          top: 8,
+                          left: 0,
+                          right: 0,
+                          child: _PendingKeys(_pending),
+                        ),
+                      ],
                     ),
                   ),
                   if (_explored)
@@ -805,6 +842,70 @@ class _RemotePageState extends State<RemotePage> {
 }
 
 typedef OnKey = void Function(RemoteKey k, {bool repeat});
+
+/// The presses the TV has yet to run: a slow TV (ADB's `input` takes most
+/// of a second on a Fire TV) shows them counted, so none is pressed twice.
+class _PendingKeys extends StatelessWidget {
+  const _PendingKeys(this.pending);
+
+  final ValueNotifier<List<RemoteKey>> pending;
+
+  static const _icons = {
+    RemoteKey.up: Icons.keyboard_arrow_up,
+    RemoteKey.down: Icons.keyboard_arrow_down,
+    RemoteKey.left: Icons.keyboard_arrow_left,
+    RemoteKey.right: Icons.keyboard_arrow_right,
+    RemoteKey.ok: Icons.radio_button_checked,
+    RemoteKey.back: Icons.arrow_back,
+    RemoteKey.home: Icons.home_outlined,
+    RemoteKey.volumeUp: Icons.volume_up_outlined,
+    RemoteKey.volumeDown: Icons.volume_down_outlined,
+    RemoteKey.mute: Icons.volume_off_outlined,
+    RemoteKey.playPause: Icons.play_arrow,
+  };
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ValueListenableBuilder<List<RemoteKey>>(
+      valueListenable: pending,
+      builder: (context, keys, _) {
+        final cs = Theme.of(context).colorScheme;
+        final k = keys.lastOrNull;
+        if (k == null) return const SizedBox.shrink();
+        final n = keys.where((e) => e == k).length;
+        return Center(
+          child: Container(
+            key: const Key('pending-keys'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: ShapeDecoration(
+              color: cs.inverseSurface,
+              shape: const StadiumBorder(),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(_icons[k], size: 20, color: cs.onInverseSurface),
+                const SizedBox(width: 6),
+                Text(
+                  switch (k) {
+                    RemoteKey.volumeUp => '+$n',
+                    RemoteKey.volumeDown => '−$n',
+                    _ => '×$n',
+                  },
+                  style: TextStyle(
+                    color: cs.onInverseSurface,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
 
 class _Controls extends StatelessWidget {
   const _Controls({

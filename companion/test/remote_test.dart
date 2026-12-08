@@ -93,9 +93,14 @@ class FakeAdb extends Adb {
     return connects.isEmpty ? AdbResult.ok : connects.removeAt(0);
   }
 
+  final batches = <List<RemoteKey>>[];
+  Completer<void>? gate;
+
   @override
-  Future<bool> key(RemoteKey k) async {
-    keys.add(k);
+  Future<bool> send(List<RemoteKey> ks) async {
+    keys.addAll(ks);
+    batches.add(ks);
+    await gate?.future;
     return keyOk;
   }
 
@@ -292,6 +297,28 @@ void main() {
     await t.pumpAndSettle();
     expect(adb.keys, [RemoteKey.volumeUp, RemoteKey.mute, RemoteKey.playPause]);
     expect(client.keys, [RemoteKey.up]);
+  });
+
+  testWidgets('presses made while the TV runs one over ADB go together, '
+      'counted on the phone until it ran them', (t) async {
+    await open(t);
+    adb.known = true;
+    client.events$.add(outside('backHome'));
+    await t.pumpAndSettle();
+    adb.gate = Completer();
+    for (var i = 0; i < 4; i++) {
+      await t.tap(find.byKey(const Key('key-volumeUp')));
+    }
+    await t.pumpAndSettle();
+    expect(find.text('+4'), findsOneWidget);
+    adb.gate!.complete();
+    adb.gate = null;
+    await t.pumpAndSettle();
+    expect(adb.batches, [
+      [RemoteKey.volumeUp],
+      List.filled(3, RemoteKey.volumeUp),
+    ]);
+    expect(find.byKey(const Key('pending-keys')), findsNothing);
   });
 
   testWidgets('a 409 the phone sends over ADB shows no Open Ilona TV', (

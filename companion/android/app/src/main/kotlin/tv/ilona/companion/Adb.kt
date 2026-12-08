@@ -3,6 +3,7 @@ package tv.ilona.companion
 import android.os.Handler
 import android.os.Looper
 import dadb.AdbKeyPair
+import dadb.AdbShellPacket
 import dadb.AdbShellStream
 import dadb.Dadb
 import dadb.SyncResult
@@ -39,8 +40,8 @@ class Adb(private val dir: File) {
                 val r = live().shell(call.argument<String>("cmd")!!)
                 mapOf("exitCode" to r.exitCode, "output" to r.allOutput)
             }
-            "key" -> off(result) {
-                key(call.argument<Int>("code")!!)
+            "keys" -> off(result) {
+                keys(call.argument<List<Int>>("codes")!!)
                 null
             }
             "install" -> off(result) { install(File(call.argument<String>("path")!!)) }
@@ -131,25 +132,42 @@ class Adb(private val dir: File) {
         return AdbKeyPair.read(private, public)
     }
 
-    // One shell for every key: no stream to open per press. Its output is dropped so nothing waits on a reader.
-    // A shell that died (the TV's adbd restarted it) gets one fresh one before the key fails.
-    private fun key(code: Int) {
+    // One shell for every key: no stream to open per press. A press returns once the TV ran it, so presses made
+    // meanwhile go together in one `input`, whose start is what is slow on a TV.
+    // A shell that died (the TV's adbd restarted it) gets one fresh one before the keys fail.
+    private fun keys(codes: List<Int>) {
+        val cmd = "input keyevent ${codes.joinToString(" ")} >/dev/null 2>&1; echo k\n"
         synchronized(keyLock) {
-            repeat(2) { attempt ->
-                val shell = keys ?: live().openShell("sh").also {
-                    it.write("exec >/dev/null 2>&1\n")
-                    keys = it
-                }
-                try {
-                    shell.write("input keyevent $code\n")
-                    return
-                } catch (e: Exception) {
-                    if (keys === shell) keys = null
-                    runCatching { shell.close() }
-                    if (attempt == 1) throw e
+            val shell = try {
+                keyShell().also { it.write(cmd) }
+            } catch (e: Exception) {
+                dropKeys(keys)
+                keyShell().also { it.write(cmd) }
+            }
+            val done = pool.submit {
+                while (true) {
+                    when (val p = shell.read()) {
+                        is AdbShellPacket.StdOut -> if (p.payload.contains('k'.code.toByte())) break
+                        is AdbShellPacket.Exit -> throw IOException("shell ended")
+                        else -> {}
+                    }
                 }
             }
+            try {
+                done.get(5, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                done.cancel(true)
+                dropKeys(shell)
+                throw e
+            }
         }
+    }
+
+    private fun keyShell() = keys ?: live().openShell("sh").also { keys = it }
+
+    private fun dropKeys(shell: AdbShellStream?) {
+        if (keys === shell) keys = null
+        runCatching { shell?.close() }
     }
 
     // Push, then pm install: dadb's streamed `cmd package install` never returns on Fire OS 7 (AFTTI43).
