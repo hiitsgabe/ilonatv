@@ -185,6 +185,12 @@ const _strings = {
     'remove': 'Remove',
     'tmdbKey': 'TMDB key',
     'geminiKey': 'Gemini key',
+    'haUrl': 'Address (http://homeassistant.local:8123)',
+    'haToken': 'Long-lived access token',
+    'haHelp':
+        'The assistant turns lights off, sets the AC and the rest through '
+        'Home Assistant. Make a token in Home Assistant: your profile, '
+        'Security, Long-lived access tokens.',
     'testKey': 'Test',
     'save': 'Save',
     'keyOk': 'Key works',
@@ -433,6 +439,12 @@ const _strings = {
     'remove': 'Remover',
     'tmdbKey': 'Chave do TMDB',
     'geminiKey': 'Chave do Gemini',
+    'haUrl': 'Endereço (http://homeassistant.local:8123)',
+    'haToken': 'Token de acesso de longa duração',
+    'haHelp':
+        'O assistente apaga luzes, ajusta o ar e o resto pelo Home Assistant. '
+        'Crie um token no Home Assistant: seu perfil, Segurança, Tokens de '
+        'acesso de longa duração.',
     'testKey': 'Testar',
     'save': 'Salvar',
     'keyOk': 'Chave funciona',

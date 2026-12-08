@@ -3,6 +3,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Not grantable by the user; granted once over adb (pm grant) so the Launcher mode switch can enable its own accessibility service on Fire TV, where Settings offers no way to. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
@@ -83,6 +84,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".SelfInstall" android:exported="false" />
+        <receiver android:name=".TimerReceiver" android:exported="false" />
         <!-- The companion's installer reads the pairing secret over adb, and a settings import is written over adb (see
              PairingProvider). DUMP is held by the adb shell and is signature|privileged|development, so no ordinary app
              can read or write it. -->

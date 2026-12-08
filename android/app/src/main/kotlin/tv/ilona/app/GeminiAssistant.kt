@@ -67,70 +67,105 @@ object GeminiAssistant {
         return bytes
     }
 
-    private fun task(pt: Boolean) = (if (pt)
-        "Você é o assistente de voz de uma TV (o launcher Ilona TV). O áudio é a fala do usuário. Se a pessoa pedir para " +
-            "procurar, achar, abrir ou TOCAR um filme, série, vídeo ou canal do YouTube, responda APENAS com um JSON " +
-            "numa linha, nada mais: {\"search\":\"<só o título ou o nome do canal, sem as palavras filme/série/vídeo>\"," +
-            "\"type\":\"<movie|series|youtube|any>\",\"what\":\"<latest|history|list>\",\"say\":\"<uma frase curta e " +
-            "natural, tipo 'Achei alguns resultados para X'>\"}. Use 'youtube' se ela disser YouTube, vídeo ou o nome " +
-            "de um canal ou youtuber (ex.: TED, National Geographic), 'movie' para filme, 'series' para série, senão " +
-            "'any'. 'what' só importa no YouTube: 'latest' se ela pedir para abrir/tocar o último ou mais novo vídeo " +
-            "de um canal (toca direto), 'history' se perguntar qual foi o último vídeo que ELA assistiu de um canal, " +
-            "senão 'list' (mostra os vídeos). Se ela perguntar de JOGOS de futebol ou esporte (ex.: 'hoje tem jogo " +
-            "do Barcelona?', 'quais os jogos de hoje?', 'os Lakers jogam hoje?'), responda com o mesmo JSON com " +
-            "\"type\":\"games\" e \"search\" = o nome do time como ela disse (Barcelona, Lakers...), ou \"*\" se " +
-            "não citar time; \"what\" = 'next' se ela perguntar pelo PRÓXIMO jogo ou pelos próximos jogos, senão " +
-            "'today'; a TV sabe a tabela, você não, então deixe \"say\" vazio. Para qualquer outra coisa, responda em " +
-            "português, curto e natural, 1 a 3 frases."
+    private fun task(pt: Boolean, house: Boolean) = if (pt)
+        "Você é o assistente de voz de uma TV (o launcher Ilona TV). O áudio é a fala do usuário. Use as funções " +
+            "para o que elas fazem: procurar, abrir ou tocar filme, série, vídeo ou canal do YouTube; jogos de " +
+            "esporte; timers e lembretes" + (if (house) "; a casa (luzes, tomadas, ar, cortinas, sensores...)" else "") +
+            ". Para perguntas sobre o mundo de agora (notícias, resultados, preços, fatos recentes), pesquise no " +
+            "Google. Para o resto, responda em português do Brasil, curto e natural, 1 a 3 frases, sem markdown: " +
+            "a resposta é falada."
     else
-        "You are the voice assistant of a TV (the Ilona TV launcher). The audio is the user speaking. If they ask to " +
-            "search, find, open or PLAY a movie, show, video or YouTube channel, reply with ONLY a one-line JSON and " +
-            "nothing else: {\"search\":\"<the title or channel name only, no words like movie/show/video>\"," +
-            "\"type\":\"<movie|series|youtube|any>\",\"what\":\"<latest|history|list>\",\"say\":\"<one short natural " +
-            "line, like 'Here are some results for X'>\"}. Use 'youtube' if they say YouTube, video, or name a channel " +
-            "or youtuber (e.g. TED, National Geographic), 'movie' for a film, 'series' for a show, else 'any'. 'what' " +
-            "matters only for YouTube: 'latest' if they ask to open/play a channel's latest or newest video (it plays " +
-            "right away), 'history' if they ask which video of a channel THEY watched last, else 'list' (shows the " +
-            "videos). If they ask about GAMES or sports fixtures (e.g. 'does Barcelona play today?', 'what games are on " +
-            "today?', 'do the Lakers play tonight?'), reply with the same JSON with \"type\":\"games\" and \"search\" " +
-            "= the team as they said it (Barcelona, Lakers...), or \"*\" if no team is named; \"what\" = 'next' " +
-            "if they ask for the NEXT game or the coming games, else 'today'; the TV knows the schedule and you do " +
-            "not, so leave \"say\" empty. For anything else, answer in English, short and natural, 1 to 3 sentences.")
+        "You are the voice assistant of a TV (the Ilona TV launcher). The audio is the user speaking. Use the " +
+            "functions for what they do: searching, opening or playing a movie, show, video or YouTube channel; " +
+            "sports games; timers and reminders" + (if (house) "; the house (lights, plugs, AC, blinds, sensors...)"
+            else "") + ". For questions about the world now (news, scores, prices, recent facts), search Google. " +
+            "For anything else, answer in English, short and natural, 1 to 3 sentences, no markdown: the answer " +
+            "is spoken."
+
+    private fun fn(name: String, description: String, required: List<String>, vararg props: Pair<String, JSONObject>) =
+        JSONObject().put("type", "function").put("name", name).put("description", description)
+            .put("parameters", JSONObject().put("type", "object")
+                .put("properties", JSONObject().apply { for ((k, v) in props) put(k, v) })
+                .put("required", JSONArray(required)))
+
+    private fun str(description: String, vararg choices: String) = JSONObject().put("type", "string")
+        .put("description", description).apply { if (choices.isNotEmpty()) put("enum", JSONArray(choices.toList())) }
+
+    private val SAY = "say" to str("One short natural line to speak, in the user's language, e.g. 'Here are some results for X'.")
+
+    /** What the assistant can do on the TV: each call is the end of the turn, said with its own `say` line. */
+    private fun tools(house: Boolean, search: Boolean) = JSONArray()
+        .apply { if (search) put(JSONObject().put("type", "google_search")) }
+        .put(fn("search_media", "Search, open or play a movie, show, video or YouTube channel.",
+            listOf("query", "type"),
+            "query" to str("Only the title or the channel name, without words like movie/show/video."),
+            "type" to str("'youtube' if they say YouTube, video, or name a channel or youtuber (e.g. TED); 'movie' " +
+                "for a film; 'series' for a show; else 'any'.", "movie", "series", "youtube", "any"),
+            "what" to str("YouTube only: 'latest' to play a channel's newest video right away, 'history' if they ask " +
+                "which video of a channel THEY watched last, else 'list'.", "latest", "history", "list"),
+            SAY))
+        .put(fn("sports_games", "Games and sports fixtures: 'does Barcelona play today?', 'what games are on?'. " +
+            "The TV knows the schedule, you do not.", listOf("team"),
+            "team" to str("The team as they said it, or '*' if none is named."),
+            "when" to str("'next' for the NEXT game or the coming games, else 'today'.", "today", "next")))
+        .put(fn("set_timer", "A countdown: 'timer for 10 minutes'.", listOf("seconds"),
+            "seconds" to JSONObject().put("type", "integer").put("description", "How long, in seconds."),
+            "label" to str("What it is for, if they said, in their language; else empty."),
+            SAY))
+        .put(fn("set_reminder", "A reminder at a time: 'remind me at 8 pm about the game'. Use the current time " +
+            "given below for today's date.", listOf("at", "label"),
+            "at" to str("Local date and time, YYYY-MM-DDTHH:MM."),
+            "label" to str("What to remind, in their language."),
+            SAY))
+        .put(fn("cancel_timers", "Cancel every timer and reminder.", emptyList(), SAY))
+        .apply {
+            if (house) put(fn("home_assistant", "Control or ask about the house: lights, plugs, climate, blinds, " +
+                "locks, sensors, scenes.", listOf("command"),
+                "command" to str("The request as the user said it, in their language, e.g. 'apaga a luz da sala'.")))
+        }
+
+    /** Gemini's turn: an answer to show and speak, or one of [tools]' calls with its arguments. */
+    class Answer(val text: String, val call: String? = null, val args: JSONObject = JSONObject())
 
     /**
-     * The answer text, or a short error string starting with '⚠'. [model] e.g. "gemini-3.6-flash". [grounding] is the
-     * live facts Gemini cannot know on its own (the time, the weather), injected so it can answer them.
+     * The answer, or an error text starting with '⚠'. [model] e.g. "gemini-3.6-flash". [grounding] is the live facts
+     * Gemini cannot know on its own (the time, the weather). [house]: Home Assistant is set up.
      */
-    fun ask(key: String, model: String, wav: ByteArray, pt: Boolean, grounding: String = ""): String {
-        if (key.isBlank()) return "⚠ no key"
-        val prompt = if (grounding.isBlank()) task(pt) else task(pt) + "\n\n" + grounding
+    fun ask(key: String, model: String, wav: ByteArray, pt: Boolean, grounding: String = "", house: Boolean = false): Answer {
+        if (key.isBlank()) return Answer("⚠ no key")
+        val prompt = if (grounding.isBlank()) task(pt, house) else task(pt, house) + "\n\n" + grounding
         val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
         var last = "⚠ busy"
         val models = (listOf(model) + STAND_INS).distinct()
         for ((n, m) in models.withIndex()) {
             // A model that was just busy is skipped for a while; the last one is still tried.
             if (busy(m) && n < models.lastIndex) continue
-            val body = JSONObject()
-                .put("model", m)
-                .put("input", JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", prompt))
-                    .put(JSONObject().put("type", "audio").put("data", audio).put("mime_type", "audio/wav")))
-            thinking(m)?.let { body.put("generation_config", JSONObject().put("thinking_level", it)) }
             val started = System.currentTimeMillis()
-            var r = post(URL, key, body.toString(), readMs = 15000, revision = true)
-            // A model that will not take the thinking level still answers without it.
-            if (r.code == 400 && body.has("generation_config")) {
-                Log.w(TAG, "gemini $m: ${r.text.take(200)}")
-                body.remove("generation_config")
+            // What a model will not take goes, a piece at a time, and stays off for it: the thinking level, then
+            // Google Search beside the functions (a model without the combination).
+            var trim = trimmed[m] ?: 0
+            var r: Reply
+            while (true) {
+                val body = JSONObject()
+                    .put("model", m)
+                    .put("input", JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", prompt))
+                        .put(JSONObject().put("type", "audio").put("data", audio).put("mime_type", "audio/wav")))
+                    .put("tools", tools(house, search = trim < 2))
+                if (trim == 0) thinking(m)?.let { body.put("generation_config", JSONObject().put("thinking_level", it)) }
                 r = post(URL, key, body.toString(), readMs = 15000, revision = true)
+                if (r.code != 400 || trim == 2) break
+                Log.w(TAG, "gemini $m 400 at trim $trim: ${r.text.take(200)}")
+                trim++
             }
+            if (r.ok) trimmed[m] = trim
             Log.i(TAG, "gemini $m ${r.code} in ${System.currentTimeMillis() - started} ms")
-            if (r.ok) return answerOf(r.text) ?: "⚠ no answer"
+            if (r.ok) return answerOf(r.text) ?: Answer("⚠ no answer")
             last = "⚠ ${firstError(r.text) ?: if (r.code == 0) r.text else "HTTP ${r.code}"}"
-            if (!r.standIn) return last
+            if (!r.standIn) return Answer(last)
             rest(m, r.code)
         }
-        return last
+        return Answer(last)
     }
 
     // A one-line intent or a few sentences need no long thought; it is most of the wait. 3.8 has no "minimal".
@@ -166,6 +201,7 @@ object GeminiAssistant {
     }
 
     private val restUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val trimmed = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private fun busy(model: String) = (restUntil[model] ?: 0L) > System.currentTimeMillis()
 
@@ -175,21 +211,33 @@ object GeminiAssistant {
         restUntil[model] = System.currentTimeMillis() + if (code == 400 || code == 404) 86_400_000L else 180_000L
     }
 
-    /** The text of the model_output step(s) in an Interactions response. */
-    private fun answerOf(json: String): String? = runCatching {
+    /** The first function call in an Interactions response, else the text of its model_output step(s); the
+     *  search steps before a grounded answer are skipped. */
+    private fun answerOf(json: String): Answer? = runCatching {
         val steps = JSONObject(json).getJSONArray("steps")
         val out = StringBuilder()
         for (i in 0 until steps.length()) {
             val step = steps.getJSONObject(i)
-            if (step.optString("type") != "model_output") continue
-            val content = step.optJSONArray("content") ?: continue
-            for (j in 0 until content.length()) {
-                val part = content.getJSONObject(j)
-                if (part.optString("type") == "text") out.append(part.optString("text"))
+            when (step.optString("type")) {
+                "function_call" -> return Answer("", step.optString("name"), argsOf(step.opt("arguments")))
+                "model_output" -> {
+                    val content = step.optJSONArray("content") ?: continue
+                    for (j in 0 until content.length()) {
+                        val part = content.getJSONObject(j)
+                        if (part.optString("type") == "text") out.append(part.optString("text"))
+                    }
+                }
             }
         }
-        out.toString().trim().ifEmpty { null }
+        out.toString().trim().ifEmpty { null }?.let { Answer(it) }
     }.getOrNull()
+
+    // An object, as documented; a JSON string, as other Gemini APIs give them, is read too.
+    private fun argsOf(a: Any?): JSONObject = when (a) {
+        is JSONObject -> a
+        is String -> runCatching { JSONObject(a) }.getOrDefault(JSONObject())
+        else -> JSONObject()
+    }
 
     private fun firstError(json: String): String? = runCatching {
         JSONObject(json).getJSONObject("error").getString("message").take(120)

@@ -833,6 +833,20 @@ class AccountsPane extends StatelessWidget {
               () => GeminiPane(s),
             ),
           ),
+        if (s.alexaBounce)
+          SettingsRow(
+            title: 'Home Assistant',
+            value: t(
+              s.haUrl.isEmpty || s.haToken.isEmpty ? 'noKey' : 'keySaved',
+            ),
+            chevron: true,
+            onPressed: () => _open(
+              context,
+              () => 'Home Assistant',
+              Icons.home_outlined,
+              () => HomeAssistantPane(s),
+            ),
+          ),
       ],
     );
   }
@@ -858,6 +872,48 @@ class GeminiPane extends StatelessWidget {
       settings.geminiKey = key;
       await settings.save();
     },
+  );
+}
+
+/// Home Assistant for the voice assistant: its address and a token, each
+/// tested with the other against HA's API.
+class HomeAssistantPane extends StatelessWidget {
+  final Settings settings;
+  const HomeAssistantPane(this.settings, {super.key});
+
+  Future<void> _test(String url, String token) => getJson(
+    Uri.parse('${url.trim().replaceAll(RegExp(r'/+$'), '')}/api/'),
+    headers: {'Authorization': 'Bearer ${token.trim()}'},
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Text(t('haHelp')),
+      ),
+      _KeyRow(
+        label: t('haUrl'),
+        value: settings.haUrl,
+        masked: false,
+        test: (url) => _test(url, settings.haToken),
+        save: (url) async {
+          settings.haUrl = url;
+          await settings.save();
+        },
+      ),
+      _KeyRow(
+        label: t('haToken'),
+        value: settings.haToken,
+        test: (token) => _test(settings.haUrl, token),
+        save: (token) async {
+          settings.haToken = token;
+          await settings.save();
+        },
+      ),
+    ],
   );
 }
 
@@ -1156,11 +1212,15 @@ class _KeyRow extends StatefulWidget {
   final Future<void> Function(String key) test;
   final Future<void> Function(String key) save;
 
+  /// False for what is no secret, like an address.
+  final bool masked;
+
   const _KeyRow({
     required this.label,
     required this.value,
     required this.test,
     required this.save,
+    this.masked = true,
   });
 
   @override
@@ -1274,7 +1334,11 @@ class _KeyRowState extends State<_KeyRow> {
           key: const ValueKey('edit'),
           focusNode: _editNode,
           title: widget.label,
-          value: widget.value.isEmpty ? t('notSet') : maskKey(widget.value),
+          value: widget.value.isEmpty
+              ? t('notSet')
+              : widget.masked
+              ? maskKey(widget.value)
+              : widget.value,
           chevron: true,
           onPressed: _edit,
         ),

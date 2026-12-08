@@ -95,6 +95,13 @@ object Assistant {
             armAutoHide()
             return
         }
+        val scrim = attach(service, accent) ?: return
+        meter = MicMeter(service, scrim.orbView) { wav -> onUtterance(service, wav) }.also { it.start() }
+        armAutoHide()
+    }
+
+    /** The overlay put up, audio taken from whatever plays; null if the window could not be added. */
+    private fun attach(service: AccessibilityService, accent: Int): Scrim? {
         val scrim = Scrim(service, accent)
         val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val lp = WindowManager.LayoutParams(
@@ -105,14 +112,13 @@ object Assistant {
             PixelFormat.TRANSLUCENT,
         )
         runCatching { wm.addView(scrim, lp) }.onFailure {
-            Log.w(TAG, "assistant overlay failed: ${it.message}"); return
+            Log.w(TAG, "assistant overlay failed: ${it.message}"); return null
         }
         root = scrim
         // The time and weather for the prompt, fetched while the person talks.
         Thread { Grounding.now(service, lang(service) == "pt") }.start()
         grabAudio(service)
-        meter = MicMeter(service, scrim.orbView) { wav -> onUtterance(service, wav) }.also { it.start() }
-        armAutoHide()
+        return scrim
     }
 
     /** The person stopped talking: send the clip to Gemini, then show and speak the answer. */
@@ -132,12 +138,48 @@ object Assistant {
         scrim.thinking(pt)
         armAutoHide() // thinking + reading the answer takes a while
         val key = ctx.geminiKey()
+        val (haUrl, haToken) = ctx.homeAssistant()
+        val house = haUrl.isNotEmpty() && haToken.isNotEmpty()
         Thread {
             val grounding = Grounding.now(ctx, pt) // time + weather, so Gemini can answer them
-            val answer = GeminiAssistant.ask(key, ctx.geminiModel(), wav, pt, grounding)
-            Log.i(TAG, "assistant answer: ${answer.take(200)}")
-            // A search/play request comes back as {"search":...,"type":...,"say":...}: show a spoken line and the hits.
-            val search = parseSearch(answer)
+            val answer = GeminiAssistant.ask(key, ctx.geminiModel(), wav, pt, grounding, house)
+            Log.i(TAG, "assistant answer: ${answer.call ?: ""} ${answer.args} ${answer.text.take(200)}")
+            val a = answer.args
+            val say = a.optString("say").trim()
+            when (answer.call) {
+                "set_timer" -> {
+                    val secs = a.optLong("seconds")
+                    if (secs <= 0) return@Thread respond(ctx, key, pt, if (pt) "Por quanto tempo?" else "For how long?")
+                    Timers.add(ctx, System.currentTimeMillis() + secs * 1000, a.optString("label").trim())
+                    return@Thread respond(ctx, key, pt, say.ifEmpty { if (pt) "Timer marcado." else "Timer set." })
+                }
+                "set_reminder" -> {
+                    val at = runCatching {
+                        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.US).parse(a.optString("at"))?.time
+                    }.getOrNull()
+                    if (at == null || at <= System.currentTimeMillis())
+                        return@Thread respond(ctx, key, pt, if (pt) "Esse horário já passou." else "That time has passed.")
+                    Timers.add(ctx, at, a.optString("label").trim())
+                    return@Thread respond(ctx, key, pt, say.ifEmpty { if (pt) "Lembrete marcado." else "Reminder set." })
+                }
+                "cancel_timers" -> {
+                    val n = Timers.cancelAll(ctx)
+                    return@Thread respond(ctx, key, pt, when {
+                        n == 0 -> if (pt) "Não havia nenhum timer." else "There were no timers."
+                        else -> say.ifEmpty { if (pt) "Cancelado." else "Cancelled." }
+                    })
+                }
+                "home_assistant" -> return@Thread respond(ctx, key, pt,
+                    HomeAssistant.ask(haUrl, haToken, a.optString("command").trim(), pt))
+            }
+            val search = when (answer.call) {
+                "search_media" -> a.optString("query").trim().takeIf { it.isNotEmpty() }?.let {
+                    Search(it, a.optString("type", "any").ifBlank { "any" }, a.optString("what", "list").ifBlank { "list" }, say)
+                }
+                "sports_games" -> Search(a.optString("team").trim().ifEmpty { "*" }, "games",
+                    if (a.optString("when") == "next") "next" else "today", "")
+                else -> null
+            }
             if (search != null) {
                 // Main thread. Shows [hits] under [title] with the [say] line, or plays the first for "latest".
                 val showHits = { hits: List<SearchHit>, title: String, say: String ->
@@ -184,13 +226,36 @@ object Assistant {
                     GeminiAssistant.speech(key, search.say, pt)?.let { play(it) }
                 return@Thread
             }
-            handler.post {
-                processing = false
-                shownAt = SystemClock.uptimeMillis()
-                (root as? Scrim)?.let { it.answer(answer); armAutoHide() }
+            respond(ctx, key, pt, answer.text.ifEmpty { if (pt) "⚠ Sem resposta." else "⚠ No answer." })
+        }.start()
+    }
+
+    /** Shows [text] and speaks it. A worker thread; it blocks while speaking. */
+    private fun respond(ctx: Context, key: String, pt: Boolean, text: String) {
+        handler.post {
+            processing = false
+            shownAt = SystemClock.uptimeMillis()
+            (root as? Scrim)?.let { it.answer(text); armAutoHide() }
+        }
+        // The Fire TV's own TTS is silent, so Gemini speaks the answer and we play the PCM.
+        if (!text.startsWith("⚠")) GeminiAssistant.speech(key, text, pt)?.let { play(it) }
+    }
+
+    /** A timer or reminder that went off: a chime and [text], shown and spoken over whatever is on screen. */
+    fun announce(service: AccessibilityService, accent: Int, text: String) {
+        val scrim = (root as? Scrim) ?: attach(service, accent) ?: return
+        meter?.stop(); meter = null
+        processing = true
+        scrim.answer(text)
+        armAutoHide()
+        val pt = lang(service) == "pt"
+        Thread {
+            runCatching {
+                val tone = android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+                repeat(3) { tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 400); Thread.sleep(600) }
+                tone.release()
             }
-            // The Fire TV's own TTS is silent, so Gemini speaks the answer and we play the PCM.
-            if (!answer.startsWith("⚠")) GeminiAssistant.speech(key, answer, pt)?.let { play(it) }
+            respond(service, service.geminiKey(), pt, text)
         }.start()
     }
 
@@ -265,17 +330,6 @@ object Assistant {
 
     /** A search/play answer: what to look for, where, how, and the line to speak. */
     private class Search(val query: String, val type: String, val what: String, val say: String)
-
-    /** The {"search":...,"type":...,"what":...,"say":...} of a search/play answer, or null for a plain one. */
-    private fun parseSearch(answer: String): Search? = runCatching {
-        val s = answer.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        if (!s.startsWith("{") || !s.contains("\"search\"")) return null
-        val o = org.json.JSONObject(s)
-        val q = o.optString("search").trim()
-        if (q.isEmpty()) null
-        else Search(q, o.optString("type", "any").ifBlank { "any" }, o.optString("what", "list").ifBlank { "list" },
-            o.optString("say").trim())
-    }.getOrNull()
 
     /** Plays 24 kHz 16-bit mono PCM (Gemini's spoken answer) through the TV speakers, a touch louder. Blocks. */
     private fun play(pcm: ByteArray) {

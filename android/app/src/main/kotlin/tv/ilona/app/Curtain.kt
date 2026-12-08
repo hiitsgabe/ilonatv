@@ -50,6 +50,10 @@ fun Context.geminiKey(): String = prefs().getString("flutter.geminiKey", "") ?: 
 /** The Gemini model id. 3.6-flash is stable and has capacity; 3.8-flash 503s on the free tier. */
 fun Context.geminiModel(): String = prefs().getString("flutter.geminiModel", "gemini-3.6-flash") ?: "gemini-3.6-flash"
 
+/** Home Assistant's address (e.g. http://homeassistant.local:8123) and a long-lived token; empty = not set. */
+fun Context.homeAssistant(): Pair<String, String> =
+    (prefs().getString("flutter.haUrl", "") ?: "").trim().trimEnd('/') to (prefs().getString("flutter.haToken", "") ?: "").trim()
+
 /**
  * Opaque window over the Amazon home while Ilona TV comes back: the last snapshot of Ilona TV's home, else black, with
  * a "Loading" pill at the bottom, since the snapshot alone looks ready while the keys pressed under it are dropped.

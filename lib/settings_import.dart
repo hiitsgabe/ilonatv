@@ -48,6 +48,8 @@ final Map<String, _Check> _keys = {
     'tmdbKey',
     'titleSource',
     'geminiKey',
+    'haUrl',
+    'haToken',
     'stremioAuthKey',
     'stremioEmail',
     'weatherCity',

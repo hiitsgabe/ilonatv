@@ -212,6 +212,11 @@ class Settings extends ChangeNotifier {
   /// flutter.geminiKey. Empty = the assistant answers with a "no key" notice.
   String geminiKey = '';
 
+  /// Home Assistant for the voice assistant: its address and a long-lived
+  /// token; the native side reads them as flutter.haUrl and flutter.haToken.
+  String haUrl = '';
+  String haToken = '';
+
   /// Empty: no weather is asked for or shown.
   String weatherCity = '';
   double weatherLat = 0;
@@ -346,6 +351,8 @@ class Settings extends ChangeNotifier {
     s.tmdbKey = prefs.getString('tmdbKey') ?? s.tmdbKey;
     s.titleSource = prefs.getString('titleSource') ?? s.titleSource;
     s.geminiKey = prefs.getString('geminiKey') ?? s.geminiKey;
+    s.haUrl = prefs.getString('haUrl') ?? s.haUrl;
+    s.haToken = prefs.getString('haToken') ?? s.haToken;
     s.stremioAuthKey = prefs.getString('stremioAuthKey') ?? s.stremioAuthKey;
     s.stremioEmail = prefs.getString('stremioEmail') ?? s.stremioEmail;
     s.weatherCity = prefs.getString('weatherCity') ?? s.weatherCity;
@@ -478,6 +485,8 @@ class Settings extends ChangeNotifier {
     await prefs.setString('tmdbKey', tmdbKey);
     await prefs.setString('titleSource', titleSource);
     await prefs.setString('geminiKey', geminiKey);
+    await prefs.setString('haUrl', haUrl);
+    await prefs.setString('haToken', haToken);
     await prefs.setString('stremioAuthKey', stremioAuthKey);
     await prefs.setString('stremioEmail', stremioEmail);
     await prefs.setString('weatherCity', weatherCity);

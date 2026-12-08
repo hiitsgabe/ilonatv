@@ -13,6 +13,8 @@ import android.os.Looper
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val opens = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        // AlarmManager forgets its alarms at boot and when the app is replaced.
+        if (opens) Timers.restore(context)
         if (opens && context.fireTvMode()) {
             LauncherSetup.ensure(context)
             val main = Intent(context, MainActivity::class.java)
