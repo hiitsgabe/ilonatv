@@ -2,7 +2,7 @@ name: ilonatv
 description: "A home screen launcher for Android TV and Fire TV, with an Apple TV look."
 publish_to: 'none'
 
-version: 0.6.6+10007
+version: 0.6.7+10008
 
 environment:
   sdk: ^3.13.2
