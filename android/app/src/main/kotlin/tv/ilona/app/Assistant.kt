@@ -108,6 +108,8 @@ object Assistant {
             Log.w(TAG, "assistant overlay failed: ${it.message}"); return
         }
         root = scrim
+        // The time and weather for the prompt, fetched while the person talks.
+        Thread { Grounding.now(service, lang(service) == "pt") }.start()
         grabAudio(service)
         meter = MicMeter(service, scrim.orbView) { wav -> onUtterance(service, wav) }.also { it.start() }
         armAutoHide()

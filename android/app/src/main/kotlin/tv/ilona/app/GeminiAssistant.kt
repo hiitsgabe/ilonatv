@@ -15,12 +15,16 @@ import java.net.URL
 object GeminiAssistant {
     private const val URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
     private const val API_REVISION = "2026-05-20"
-    private const val TTS_MODEL = "gemini-2.5-flash-preview-tts"
+    private val TTS_MODELS = listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+
+    /** Stand-ins for the chosen model, quickest first: Flash-Lite answers a short question as well, sooner. */
+    private val STAND_INS = listOf("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest")
     private const val GEN = "https://generativelanguage.googleapis.com/v1beta/models"
 
     /** The answer spoken, as 24 kHz 16-bit mono PCM, or null. The Fire TV's own TTS is silent, so Gemini speaks.
-     *  A deep "Charon" voice with an older, warm tone — the style line steers the delivery, it is not read aloud. */
-    fun speech(key: String, text: String, pt: Boolean): ByteArray? = runCatching {
+     *  A deep "Charon" voice with an older, warm tone — the style line steers the delivery, it is not read aloud.
+     *  The newer, quicker voice model first; the free tier's are often busy, so the next one stands in. */
+    fun speech(key: String, text: String, pt: Boolean): ByteArray? {
         if (key.isBlank() || text.isBlank()) return null
         val styled = (if (pt) "Fale no tom caloroso e tranquilo de um senhor de idade: "
             else "Speak in the warm, easy tone of an older gentleman: ") + text
@@ -31,22 +35,37 @@ object GeminiAssistant {
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", "Charon")))))
-        val conn = (URL("$GEN/$TTS_MODEL:generateContent").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; doOutput = true; connectTimeout = 10000; readTimeout = 30000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("x-goog-api-key", key)
+            .toString()
+        for (model in TTS_MODELS) {
+            if (busy(model) && model != TTS_MODELS.last()) continue
+            val started = System.currentTimeMillis()
+            val r = post("$GEN/$model:generateContent", key, body, readMs = 20000, revision = false)
+            Log.i(TAG, "gemini tts $model ${r.code} in ${System.currentTimeMillis() - started} ms")
+            if (r.ok) return runCatching { pcmOf(r.text) }.getOrNull()
+            Log.w(TAG, "gemini tts $model: ${r.text.take(200)}")
+            // A voice model that takes the request otherwise (a 400) may still be fine with the next one.
+            if (r.code == 401 || r.code == 403) return null
+            rest(model, r.code)
         }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (conn.responseCode !in 200..299) {
-            Log.w(TAG, "gemini tts ${conn.responseCode}: ${conn.errorStream?.bufferedReader()?.use { s -> s.readText() }?.take(200)}")
-            return null
-        }
-        val json = conn.inputStream.bufferedReader().use { it.readText() }
+        return null
+    }
+
+    private fun pcmOf(json: String): ByteArray {
         val data = JSONObject(json).getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
             .getJSONObject("inlineData").getString("data")
-        Base64.decode(data, Base64.DEFAULT)
-    }.getOrNull()
+        val bytes = Base64.decode(data, Base64.DEFAULT)
+        // Raw PCM as a rule; a WAV is played from its data chunk.
+        if (bytes.size < 44 || String(bytes, 0, 4) != "RIFF") return bytes
+        var i = 12
+        while (i + 8 <= bytes.size) {
+            val size = (bytes[i + 4].toInt() and 0xff) or ((bytes[i + 5].toInt() and 0xff) shl 8) or
+                ((bytes[i + 6].toInt() and 0xff) shl 16) or ((bytes[i + 7].toInt() and 0xff) shl 24)
+            if (String(bytes, i, 4) == "data") return bytes.copyOfRange(i + 8, minOf(bytes.size, i + 8 + size))
+            i += 8 + size
+        }
+        return bytes
+    }
 
     private fun task(pt: Boolean) = (if (pt)
         "Você é o assistente de voz de uma TV (o launcher Ilona TV). O áudio é a fala do usuário. Se a pessoa pedir para " +
@@ -85,36 +104,75 @@ object GeminiAssistant {
     fun ask(key: String, model: String, wav: ByteArray, pt: Boolean, grounding: String = ""): String {
         if (key.isBlank()) return "⚠ no key"
         val prompt = if (grounding.isBlank()) task(pt) else task(pt) + "\n\n" + grounding
-        val body = JSONObject()
-            .put("model", model)
-            .put("input", JSONArray()
-                .put(JSONObject().put("type", "text").put("text", prompt))
-                .put(JSONObject().put("type", "audio")
-                    .put("data", Base64.encodeToString(wav, Base64.NO_WRAP))
-                    .put("mime_type", "audio/wav")))
-        return try {
-            val conn = (URL(URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 10000
-                readTimeout = 30000
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("x-goog-api-key", key)
-                setRequestProperty("Api-Revision", API_REVISION)
+        val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
+        var last = "⚠ busy"
+        val models = (listOf(model) + STAND_INS).distinct()
+        for ((n, m) in models.withIndex()) {
+            // A model that was just busy is skipped for a while; the last one is still tried.
+            if (busy(m) && n < models.lastIndex) continue
+            val body = JSONObject()
+                .put("model", m)
+                .put("input", JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", prompt))
+                    .put(JSONObject().put("type", "audio").put("data", audio).put("mime_type", "audio/wav")))
+            thinking(m)?.let { body.put("generation_config", JSONObject().put("thinking_level", it)) }
+            val started = System.currentTimeMillis()
+            var r = post(URL, key, body.toString(), readMs = 15000, revision = true)
+            // A model that will not take the thinking level still answers without it.
+            if (r.code == 400 && body.has("generation_config")) {
+                Log.w(TAG, "gemini $m: ${r.text.take(200)}")
+                body.remove("generation_config")
+                r = post(URL, key, body.toString(), readMs = 15000, revision = true)
             }
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                .bufferedReader().use { it.readText() }
-            if (code !in 200..299) {
-                Log.w(TAG, "gemini $code: ${text.take(300)}")
-                return "⚠ ${firstError(text) ?: "HTTP $code"}"
-            }
-            answerOf(text) ?: "⚠ no answer"
-        } catch (e: Throwable) {
-            Log.w(TAG, "gemini call failed: ${e.message}")
-            "⚠ ${e.message ?: "network"}"
+            Log.i(TAG, "gemini $m ${r.code} in ${System.currentTimeMillis() - started} ms")
+            if (r.ok) return answerOf(r.text) ?: "⚠ no answer"
+            last = "⚠ ${firstError(r.text) ?: if (r.code == 0) r.text else "HTTP ${r.code}"}"
+            if (!r.standIn) return last
+            rest(m, r.code)
         }
+        return last
+    }
+
+    // A one-line intent or a few sentences need no long thought; it is most of the wait. 3.8 has no "minimal".
+    private fun thinking(model: String): String? = when {
+        model == "gemini-flash-latest" || model.startsWith("gemini-3.8") -> "low"
+        model.startsWith("gemini-3") || model.startsWith("gemini-flash-lite") -> "minimal"
+        else -> null
+    }
+
+    private class Reply(val code: Int, val text: String) {
+        val ok get() = code in 200..299
+        // Busy, over the free tier's limit, down, slow or unknown: another model may answer. A bad key or a bad
+        // request would fail on every one.
+        val standIn get() = code == 0 || code == 404 || code == 408 || code == 429 || code >= 500
+    }
+
+    private fun post(url: String, key: String, body: String, readMs: Int, revision: Boolean): Reply = try {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 8000
+            readTimeout = readMs
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-goog-api-key", key)
+            if (revision) setRequestProperty("Api-Revision", API_REVISION)
+        }
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        val code = conn.responseCode
+        Reply(code, ((if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }).orEmpty())
+    } catch (e: Throwable) {
+        Log.w(TAG, "gemini call failed: ${e.message}")
+        Reply(0, e.message ?: "network")
+    }
+
+    private val restUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun busy(model: String) = (restUntil[model] ?: 0L) > System.currentTimeMillis()
+
+    // A model that does not exist for this key, or takes the request otherwise, stays aside for the day; a busy
+    // one for a few minutes.
+    private fun rest(model: String, code: Int) {
+        restUntil[model] = System.currentTimeMillis() + if (code == 400 || code == 404) 86_400_000L else 180_000L
     }
 
     /** The text of the model_output step(s) in an Interactions response. */

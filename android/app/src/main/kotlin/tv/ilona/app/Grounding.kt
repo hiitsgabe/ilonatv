@@ -25,7 +25,7 @@ object Grounding {
         val lat = double(prefs.getString("flutter.weatherLat", null))
         val lon = double(prefs.getString("flutter.weatherLon", null))
         if (city.isNotEmpty() && lat != null && lon != null) {
-            weather(lat, lon, prefs.getBoolean("flutter.fahrenheit", false), pt)?.let {
+            cachedWeather(lat, lon, prefs.getBoolean("flutter.fahrenheit", false), pt)?.let {
                 sb.append(if (pt) " Clima em $city: $it." else " Weather in $city: $it.")
             }
         }
@@ -37,6 +37,15 @@ object Grounding {
     private const val DOUBLE_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBEb3VibGUu"
 
     private fun double(stored: String?) = stored?.removePrefix(DOUBLE_PREFIX)?.toDoubleOrNull()
+
+    @Volatile private var cached: Triple<String, Long, String>? = null
+
+    // Asked as the person starts talking (Assistant.show), so the answer never waits on it; good for 10 minutes.
+    private fun cachedWeather(lat: Double, lon: Double, fahrenheit: Boolean, pt: Boolean): String? {
+        val at = "$lat,$lon,$fahrenheit,$pt"
+        cached?.let { (k, t, w) -> if (k == at && System.currentTimeMillis() - t < 600_000L) return w }
+        return weather(lat, lon, fahrenheit, pt)?.also { cached = Triple(at, System.currentTimeMillis(), it) }
+    }
 
     private fun weather(lat: Double, lon: Double, fahrenheit: Boolean, pt: Boolean): String? = runCatching {
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
