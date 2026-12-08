@@ -143,91 +143,119 @@ object Assistant {
         Thread {
             val grounding = Grounding.now(ctx, pt) // time + weather, so Gemini can answer them
             val answer = GeminiAssistant.ask(key, ctx.geminiModel(), wav, pt, grounding, house)
-            Log.i(TAG, "assistant answer: ${answer.call ?: ""} ${answer.args} ${answer.text.take(200)}")
-            val a = answer.args
-            val say = a.optString("say").trim()
-            when (answer.call) {
-                "set_timer" -> {
-                    val secs = a.optLong("seconds")
-                    if (secs <= 0) return@Thread respond(ctx, key, pt, if (pt) "Por quanto tempo?" else "For how long?")
-                    Timers.add(ctx, System.currentTimeMillis() + secs * 1000, a.optString("label").trim())
-                    return@Thread respond(ctx, key, pt, say.ifEmpty { if (pt) "Timer marcado." else "Timer set." })
-                }
-                "set_reminder" -> {
-                    val at = runCatching {
-                        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.US).parse(a.optString("at"))?.time
-                    }.getOrNull()
-                    if (at == null || at <= System.currentTimeMillis())
-                        return@Thread respond(ctx, key, pt, if (pt) "Esse horário já passou." else "That time has passed.")
-                    Timers.add(ctx, at, a.optString("label").trim())
-                    return@Thread respond(ctx, key, pt, say.ifEmpty { if (pt) "Lembrete marcado." else "Reminder set." })
-                }
-                "cancel_timers" -> {
-                    val n = Timers.cancelAll(ctx)
-                    return@Thread respond(ctx, key, pt, when {
-                        n == 0 -> if (pt) "Não havia nenhum timer." else "There were no timers."
-                        else -> say.ifEmpty { if (pt) "Cancelado." else "Cancelled." }
-                    })
-                }
-                "home_assistant" -> return@Thread respond(ctx, key, pt,
-                    HomeAssistant.ask(haUrl, haToken, a.optString("command").trim(), pt))
+            act(ctx, key, pt, answer)
+        }.start()
+    }
+
+    /** Acts on Gemini's [answer], whether the TV's mic or the phone's asked: a call is done, a text shown and
+     *  spoken. A worker thread. */
+    private fun act(ctx: Context, key: String, pt: Boolean, answer: GeminiAssistant.Answer) {
+        val (haUrl, haToken) = ctx.homeAssistant()
+        Log.i(TAG, "assistant answer: ${answer.call ?: ""} ${answer.args} ${answer.text.take(200)}")
+        val a = answer.args
+        val say = a.optString("say").trim()
+        when (answer.call) {
+            "set_timer" -> {
+                val secs = a.optLong("seconds")
+                if (secs <= 0) return respond(ctx, key, pt, if (pt) "Por quanto tempo?" else "For how long?")
+                Timers.add(ctx, System.currentTimeMillis() + secs * 1000, a.optString("label").trim())
+                return respond(ctx, key, pt, say.ifEmpty { if (pt) "Timer marcado." else "Timer set." })
             }
-            val search = when (answer.call) {
-                "search_media" -> a.optString("query").trim().takeIf { it.isNotEmpty() }?.let {
-                    Search(it, a.optString("type", "any").ifBlank { "any" }, a.optString("what", "list").ifBlank { "list" }, say)
-                }
-                "sports_games" -> Search(a.optString("team").trim().ifEmpty { "*" }, "games",
-                    if (a.optString("when") == "next") "next" else "today", "")
-                else -> null
+            "set_reminder" -> {
+                val at = runCatching {
+                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.US).parse(a.optString("at"))?.time
+                }.getOrNull()
+                if (at == null || at <= System.currentTimeMillis())
+                    return respond(ctx, key, pt, if (pt) "Esse horário já passou." else "That time has passed.")
+                Timers.add(ctx, at, a.optString("label").trim())
+                return respond(ctx, key, pt, say.ifEmpty { if (pt) "Lembrete marcado." else "Reminder set." })
             }
-            if (search != null) {
-                // Main thread. Shows [hits] under [title] with the [say] line, or plays the first for "latest".
-                val showHits = { hits: List<SearchHit>, title: String, say: String ->
-                    Log.i(TAG, "assistant search '${search.query}' (${search.type}/${search.what}): ${hits.size} hits")
-                    processing = false
-                    shownAt = SystemClock.uptimeMillis()
-                    // "Open the latest video of X": the first hit plays at once, nothing to pick.
-                    if (search.what == "latest" && hits.isNotEmpty()) play(ctx, hits[0])
-                    else (root as? Scrim)?.let { it.results(ctx, title, say, hits); armAutoHide() }
+            "cancel_timers" -> {
+                val n = Timers.cancelAll(ctx)
+                return respond(ctx, key, pt, when {
+                    n == 0 -> if (pt) "Não havia nenhum timer." else "There were no timers."
+                    else -> say.ifEmpty { if (pt) "Cancelado." else "Cancelled." }
+                })
+            }
+            "home_assistant" -> return respond(ctx, key, pt,
+                HomeAssistant.ask(haUrl, haToken, a.optString("command").trim(), pt))
+        }
+        val search = when (answer.call) {
+            "search_media" -> a.optString("query").trim().takeIf { it.isNotEmpty() }?.let {
+                Search(it, a.optString("type", "any").ifBlank { "any" }, a.optString("what", "list").ifBlank { "list" }, say)
+            }
+            "sports_games" -> Search(a.optString("team").trim().ifEmpty { "*" }, "games",
+                if (a.optString("when") == "next") "next" else "today", "")
+            else -> null
+        }
+        if (search != null) {
+            // Main thread. Shows [hits] under [title] with the [say] line, or plays the first for "latest".
+            val showHits = { hits: List<SearchHit>, title: String, say: String ->
+                Log.i(TAG, "assistant search '${search.query}' (${search.type}/${search.what}): ${hits.size} hits")
+                processing = false
+                shownAt = SystemClock.uptimeMillis()
+                // "Open the latest video of X": the first hit plays at once, nothing to pick.
+                if (search.what == "latest" && hits.isNotEmpty()) play(ctx, hits[0])
+                else (root as? Scrim)?.let { it.results(ctx, title, say, hits); armAutoHide() }
+            }
+            val noEngine = {
+                processing = false
+                (root as? Scrim)?.answer(if (pt) "Abre o Ilona TV primeiro." else "Open Ilona TV first.")
+                armAutoHide()
+            }
+            when (search.type) {
+                // YouTube lives on the Dart side (signed-in search, the histories): ask it over the channel.
+                "youtube" -> HostChannel.assistantSearch("youtube", search.query, search.what) { hits ->
+                    if (hits == null) noEngine() else showHits(hits, search.query, search.say)
                 }
-                val noEngine = {
-                    processing = false
-                    (root as? Scrim)?.answer(if (pt) "Abre o Ilona TV primeiro." else "Open Ilona TV first.")
-                    armAutoHide()
+                // Games too (the home's ESPN rows). Gemini cannot know the fixtures, so the spoken line is
+                // written here from what came back and Gemini's "say" is dropped.
+                "games" -> HostChannel.assistantSearch("games", search.query, search.what) { hits ->
+                    if (hits == null) return@assistantSearch noEngine()
+                    val team = search.query.takeIf { it != "*" }
+                    val next = search.what == "next"
+                    val say = gamesLine(pt, team, next, hits)
+                    val title = team ?: if (next) (if (pt) "Próximos jogos" else "Coming games")
+                        else (if (pt) "Jogos de hoje" else "Today's games")
+                    showHits(hits, title, say)
+                    Thread { GeminiAssistant.speech(key, say, pt)?.let { play(it) } }.start()
                 }
-                when (search.type) {
-                    // YouTube lives on the Dart side (signed-in search, the histories): ask it over the channel.
-                    "youtube" -> HostChannel.assistantSearch("youtube", search.query, search.what) { hits ->
+                else -> if (TmdbSearch.usesTmdb(ctx)) {
+                    val hits = TmdbSearch.search(ctx, search.query, search.type)
+                    handler.post { showHits(hits, search.query, search.say) }
+                } else {
+                    // JustWatch or Cinemeta live on the Dart side, as the home asks them.
+                    HostChannel.assistantSearch("titles", search.query, search.type) { hits ->
                         if (hits == null) noEngine() else showHits(hits, search.query, search.say)
                     }
-                    // Games too (the home's ESPN rows). Gemini cannot know the fixtures, so the spoken line is
-                    // written here from what came back and Gemini's "say" is dropped.
-                    "games" -> HostChannel.assistantSearch("games", search.query, search.what) { hits ->
-                        if (hits == null) return@assistantSearch noEngine()
-                        val team = search.query.takeIf { it != "*" }
-                        val next = search.what == "next"
-                        val say = gamesLine(pt, team, next, hits)
-                        val title = team ?: if (next) (if (pt) "Próximos jogos" else "Coming games")
-                            else (if (pt) "Jogos de hoje" else "Today's games")
-                        showHits(hits, title, say)
-                        Thread { GeminiAssistant.speech(key, say, pt)?.let { play(it) } }.start()
-                    }
-                    else -> if (TmdbSearch.usesTmdb(ctx)) {
-                        val hits = TmdbSearch.search(ctx, search.query, search.type)
-                        handler.post { showHits(hits, search.query, search.say) }
-                    } else {
-                        // JustWatch or Cinemeta live on the Dart side, as the home asks them.
-                        HostChannel.assistantSearch("titles", search.query, search.type) { hits ->
-                            if (hits == null) noEngine() else showHits(hits, search.query, search.say)
-                        }
-                    }
                 }
-                if (search.type != "games" && search.say.isNotBlank())
-                    GeminiAssistant.speech(key, search.say, pt)?.let { play(it) }
-                return@Thread
             }
-            respond(ctx, key, pt, answer.text.ifEmpty { if (pt) "⚠ Sem resposta." else "⚠ No answer." })
-        }.start()
+            if (search.type != "games" && search.say.isNotBlank())
+                GeminiAssistant.speech(key, search.say, pt)?.let { play(it) }
+            return
+        }
+        respond(ctx, key, pt, answer.text.ifEmpty { if (pt) "⚠ Sem resposta." else "⚠ No answer." })
+    }
+
+    /**
+     * The Companion's mic button: the phone records and asks Gemini; the TV shows where that is ("listening",
+     * "thinking") on its own overlay, then acts on the answer as if its mic had asked. "cancel" takes it down.
+     */
+    fun remote(service: AccessibilityService, accent: Int, state: String, answer: GeminiAssistant.Answer?) {
+        if (state == "cancel") return hide("phone")
+        val scrim = (root as? Scrim) ?: attach(service, accent) ?: return
+        meter?.stop(); meter = null
+        val pt = lang(service) == "pt"
+        when {
+            answer != null -> {
+                processing = true
+                scrim.thinking(pt)
+                Thread { act(service, service.geminiKey(), pt, answer) }.start()
+            }
+            state == "thinking" -> { processing = true; scrim.thinking(pt) }
+            else -> { processing = false; scrim.relisten() }
+        }
+        armAutoHide()
     }
 
     /** Shows [text] and speaks it. A worker thread; it blocks while speaking. */

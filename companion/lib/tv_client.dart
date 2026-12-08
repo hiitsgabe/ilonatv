@@ -321,6 +321,25 @@ class TvClient {
     body: {'key': key, 'save': save},
   );
 
+  /// What the phone asks Gemini with for its mic button: the TV's key,
+  /// prompt, tools and models. A TV older than this is 404; one without a
+  /// Gemini key, noKey.
+  Future<TvResult<Map>> assistantRecipe() =>
+      _call('GET', '/api/assistant', (j) => j as Map);
+
+  /// The phone's turn on the TV's assistant overlay: listening, thinking or
+  /// cancel, or Gemini's [answer] for the TV to act on. noAssistant when the
+  /// TV's assistant service is off.
+  Future<TvResult<void>> assistant(
+    String state, [
+    Map<String, Object?>? answer,
+  ]) => _call<void>(
+    'POST',
+    '/api/assistant',
+    (_) {},
+    body: {'state': state, 'answer': ?answer},
+  );
+
   Future<TvResult<List<Place>>> cities(String q) => _call(
     'GET',
     '/api/setup/cities',

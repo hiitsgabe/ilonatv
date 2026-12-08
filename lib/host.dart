@@ -151,6 +151,17 @@ class Host {
   static Future<bool> typeText(String text) =>
       _bool('typeText', {'text': text});
 
+  /// What the Companion asks Gemini with (its mic button), as JSON: the key,
+  /// prompt, tools and models; null without a Gemini key.
+  static Future<String?> assistantRecipe() =>
+      _channel.invokeMethod<String>('assistantRecipe');
+
+  /// The phone's turn on the TV's assistant overlay: [state] listening,
+  /// thinking or cancel, or Gemini's [answer] (JSON) to act on. False without
+  /// the accessibility service, which owns the overlay.
+  static Future<bool> assistantRemote(String state, [String? answer]) =>
+      _bool('assistantRemote', {'state': state, 'answer': answer});
+
   static Future<({int api, bool service})> keyAccess() async {
     final m = await _channel.invokeMapMethod<String, Object?>('keyAccess');
     return (api: m?['api'] as int? ?? 0, service: m?['service'] == true);

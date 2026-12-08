@@ -124,6 +124,23 @@ object GeminiAssistant {
                 "command" to str("The request as the user said it, in their language, e.g. 'apaga a luz da sala'.")))
         }
 
+    /**
+     * What the Companion needs to ask Gemini as the TV would, with the phone's mic: the key, the prompt, the tools,
+     * and the models in order with their thinking level. The answer comes back to [Assistant.remote].
+     */
+    fun recipe(key: String, model: String, pt: Boolean, grounding: String, house: Boolean, color: Int): String = JSONObject()
+        .put("key", key)
+        .put("color", color)
+        .put("revision", API_REVISION)
+        .put("prompt", if (grounding.isBlank()) task(pt, house) else task(pt, house) + "\n\n" + grounding)
+        .put("tools", tools(house, search = true))
+        .put("models", JSONArray().apply {
+            for (m in (listOf(model) + STAND_INS).distinct()) {
+                put(JSONObject().put("id", m).apply { thinking(m)?.let { put("thinking", it) } })
+            }
+        })
+        .toString()
+
     /** Gemini's turn: an answer to show and speak, or one of [tools]' calls with its arguments. */
     class Answer(val text: String, val call: String? = null, val args: JSONObject = JSONObject())
 

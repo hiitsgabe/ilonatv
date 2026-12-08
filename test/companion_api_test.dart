@@ -293,6 +293,75 @@ void main() {
     expect(status, 409);
   });
 
+  test('the phone\'s mic: the recipe, its states and its answer reach the '
+      'TV\'s assistant; anything else is refused', () async {
+    await _setUp();
+    final sent = <(String, String?)>[];
+    String? recipe;
+    var service = true;
+    _api = IlonaTvApi(
+      _s,
+      _sources,
+      assistantRecipe: () async => recipe,
+      assistantRemote: (state, [answer]) async {
+        sent.add((state, answer));
+        return service;
+      },
+    );
+    expect((await _call('GET', '/api/assistant')).$1, 409);
+    recipe = '{"key":"K","models":[{"id":"m"}]}';
+    final (status, got) = await _call('GET', '/api/assistant');
+    expect(status, 200);
+    expect(got, {
+      'key': 'K',
+      'models': [
+        {'id': 'm'},
+      ],
+    });
+    expect(
+      (await _call('POST', '/api/assistant', body: {'state': 'listening'})).$1,
+      200,
+    );
+    expect(
+      (await _call(
+        'POST',
+        '/api/assistant',
+        body: {
+          'state': 'answer',
+          'answer': {
+            'text': '',
+            'call': 'set_timer',
+            'args': {'seconds': 60},
+          },
+        },
+      )).$1,
+      200,
+    );
+    expect(sent, [
+      ('listening', null),
+      ('answer', '{"text":"","call":"set_timer","args":{"seconds":60}}'),
+    ]);
+    for (final bad in [
+      {'state': 'sing'},
+      {'state': 'answer'},
+      {
+        'state': 'answer',
+        'answer': {'text': 1},
+      },
+      {
+        'state': 'answer',
+        'answer': {'text': '', 'args': 'x'},
+      },
+    ]) {
+      expect((await _call('POST', '/api/assistant', body: bad)).$1, 400);
+    }
+    service = false;
+    expect(
+      (await _call('POST', '/api/assistant', body: {'state': 'thinking'})).$1,
+      409,
+    );
+  });
+
   test('text goes to the focused field; none focused is 409', () async {
     await _setUp();
     _keyAccess = (api: 30, service: true);

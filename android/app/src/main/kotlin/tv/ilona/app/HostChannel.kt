@@ -30,6 +30,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import org.json.JSONObject
 import android.view.KeyEvent
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -253,6 +254,31 @@ object HostChannel {
                 }
                 "audioKey" -> result.success(audioKey(activity, call.argument<String>("key")))
                 "typeText" -> result.success(HomeWatcher.instance?.typeText(call.argument<String>("text") ?: "") == true)
+                // The Companion's mic button (lib/companion/api.dart): what the phone asks Gemini with, and its answer.
+                "assistantRecipe" -> thread {
+                    val key = activity.geminiKey()
+                    val recipe = if (key.isBlank()) null else {
+                        val pt = activity.language() == "pt"
+                        val (url, token) = activity.homeAssistant()
+                        GeminiAssistant.recipe(key, activity.geminiModel(), pt, Grounding.now(activity, pt),
+                            url.isNotEmpty() && token.isNotEmpty(), activity.assistantColor())
+                    }
+                    activity.runOnUiThread { result.success(recipe) }
+                }
+                "assistantRemote" -> {
+                    val service = HomeWatcher.instance
+                    if (service == null) result.success(false) else {
+                        val answer = call.argument<String>("answer")?.let { json ->
+                            runCatching {
+                                val o = JSONObject(json)
+                                GeminiAssistant.Answer(o.optString("text"), o.optString("call").ifEmpty { null },
+                                    o.optJSONObject("args") ?: JSONObject())
+                            }.getOrNull()
+                        }
+                        Assistant.remote(service, activity.assistantColor(), call.argument<String>("state") ?: "", answer)
+                        result.success(true)
+                    }
+                }
                 "keyAccess" -> result.success(
                     mapOf("api" to Build.VERSION.SDK_INT, "service" to (HomeWatcher.instance != null)),
                 )

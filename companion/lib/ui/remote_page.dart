@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../tv_client.dart';
 import '../tvs.dart';
 import 'adb_tools.dart';
+import 'assistant_page.dart';
 import 'browse.dart';
 import 'device_sheet.dart';
 import 'keyboard_sheet.dart';
@@ -386,6 +387,13 @@ class _RemotePageState extends State<RemotePage> {
   void _showPending() {
     if (mounted) _pending.value = [..._sent, ..._queue];
   }
+
+  void _assistant() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => AssistantPage(client: widget.client),
+    ),
+  );
 
   // The computer's keyboard as the remote's pad.
   KeyEventResult _keyEvent(FocusNode _, KeyEvent e) {
@@ -790,6 +798,7 @@ class _RemotePageState extends State<RemotePage> {
                           media: _media,
                           onKey: _press,
                           onKeyboard: _keyboard,
+                          onAssistant: _assistant,
                         ),
                         Positioned(
                           top: 8,
@@ -914,6 +923,7 @@ class _Controls extends StatelessWidget {
     required this.media,
     required this.onKey,
     required this.onKeyboard,
+    required this.onAssistant,
   });
 
   final bool dim;
@@ -921,6 +931,7 @@ class _Controls extends StatelessWidget {
   final bool media;
   final OnKey onKey;
   final VoidCallback onKeyboard;
+  final VoidCallback onAssistant;
 
   @override
   Widget build(BuildContext context) => AnimatedOpacity(
@@ -968,6 +979,12 @@ class _Controls extends StatelessWidget {
                 t('keyboard'),
                 const Key('key-keyboard'),
                 onKeyboard,
+              ),
+              _RoundKey(
+                Icons.mic_none,
+                t('assistant'),
+                const Key('key-assistant'),
+                onAssistant,
               ),
             ],
           ),

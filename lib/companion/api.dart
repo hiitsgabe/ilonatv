@@ -60,7 +60,8 @@ KeyRoute keyRoute(
 }
 
 /// What a paired phone can do: what the TV's own screens do, with the TV's
-/// code. Answers carry display data only, never a key or a token.
+/// code. Answers carry display data only, never a key or a token, but for
+/// GET /api/assistant: the phone's mic button asks Gemini with the TV's key.
 class IlonaTvApi implements CompanionApi {
   IlonaTvApi(
     this.settings,
@@ -70,6 +71,8 @@ class IlonaTvApi implements CompanionApi {
     this.audioKey = Host.audioKey,
     this.keyAccess = Host.keyAccess,
     this.typeText = Host.typeText,
+    this.assistantRecipe = Host.assistantRecipe,
+    this.assistantRemote = Host.assistantRemote,
   });
 
   final Settings settings;
@@ -82,6 +85,9 @@ class IlonaTvApi implements CompanionApi {
   /// Replaces the text of the focused field, in whatever app is in front;
   /// false when none has focus.
   final Future<bool> Function(String) typeText;
+
+  final Future<String?> Function() assistantRecipe;
+  final Future<bool> Function(String state, [String? answer]) assistantRemote;
 
   Future<String> _keysOutside() async {
     final a = await keyAccess();
@@ -114,6 +120,8 @@ class IlonaTvApi implements CompanionApi {
       ('POST', '/api/setup/tmdb') => _tmdb(b['key'], b['save']),
       ('GET', '/api/setup/cities') => _cities(query['q']?.trim() ?? ''),
       ('POST', '/api/setup/city') => _city(b),
+      ('GET', '/api/assistant') => _recipe(),
+      ('POST', '/api/assistant') => _assistant(b),
       _ => _notFound,
     };
   }
@@ -135,6 +143,40 @@ class IlonaTvApi implements CompanionApi {
     };
     if (!sent) return (409, {'error': 'notInFront'});
     return (204, const {});
+  }
+
+  Future<(int, Object)> _recipe() async {
+    final r = await assistantRecipe();
+    if (r == null) return (409, {'error': 'noKey'});
+    return (200, jsonDecode(r) as Object);
+  }
+
+  /// The phone's turn: where it is, or Gemini's answer for the TV to act on.
+  Future<(int, Object)> _assistant(Map b) async {
+    final state = b['state'];
+    final answer = b['answer'];
+    if (state is! String ||
+        !const {'listening', 'thinking', 'cancel', 'answer'}.contains(state)) {
+      return (400, {'error': 'badRequest'});
+    }
+    String? json;
+    if (state == 'answer') {
+      if (answer is! Map ||
+          answer['text'] is! String ||
+          (answer['call'] != null && answer['call'] is! String) ||
+          (answer['args'] != null && answer['args'] is! Map)) {
+        return (400, {'error': 'badRequest'});
+      }
+      json = jsonEncode({
+        'text': answer['text'],
+        'call': answer['call'] ?? '',
+        'args': answer['args'] ?? const {},
+      });
+    }
+    if (!await assistantRemote(state, json)) {
+      return (409, {'error': 'noAssistant'});
+    }
+    return (200, const {});
   }
 
   Future<(int, Object)> _text(Object? text) async {
