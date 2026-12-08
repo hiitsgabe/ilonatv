@@ -57,6 +57,9 @@ class DesktopAdb implements AdbBackend {
   String? _serial;
   Process? _keys;
   Completer<void>? _ran;
+  bool _keysServer = false;
+  bool _keysAnswered = false;
+  bool _plainKeys = false;
   int _gen = 0;
   final _running = <Process>{};
 
@@ -131,6 +134,7 @@ class DesktopAdb implements AdbBackend {
         if (_serial != serial) {
           _keys?.kill();
           _keys = null;
+          _plainKeys = false;
         }
         _serial = serial;
         return AdbResult.ok;
@@ -162,9 +166,12 @@ class DesktopAdb implements AdbBackend {
   Future<bool> keys(List<int> codes) async {
     if (codes.isEmpty || codes.any((c) => c < 0 || c > 999)) return false;
     final cmd = 'input keyevent ${codes.join(' ')} >/dev/null 2>&1; echo k\n';
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       final shell = _keys ?? await _openKeys();
       if (shell == null) return false;
+      if (_keys != shell) continue;
+      // One not yet heard from may turn out never to start.
+      final untried = _keysServer && !_keysAnswered;
       final ran = _ran = Completer<void>()..future.ignore();
       try {
         shell.stdin.write(cmd);
@@ -175,7 +182,11 @@ class DesktopAdb implements AdbBackend {
       }
       try {
         await ran.future.timeout(const Duration(seconds: 5));
+        if (_keys == shell) _keysAnswered = true;
         return true;
+      } on ProcessException {
+        if (untried) continue;
+        return false;
       } catch (_) {
         _dropKeys(shell);
         return false;
@@ -189,13 +200,21 @@ class DesktopAdb implements AdbBackend {
     shell.kill();
   }
 
-  // One shell for every key; it says `k` once each line of keys ran.
+  /// Ilona TV's KeyServer, from its installed APK: it injects in milliseconds,
+  /// where `input` starts a runtime per line, most of a second on a TV. A TV
+  /// whose Ilona TV has none gets the plain shell; Adb.kt does the same.
+  static const keyServer =
+      r'p=$(pm path tv.ilona.app | head -n 1); '
+      r'CLASSPATH=${p#package:} exec app_process / tv.ilona.app.KeyServer';
+
+  // One stream for every key; it says `k` once each line of keys ran.
   Future<Process?> _openKeys() async {
     final s = _serial, exe = tools.adbPath();
     if (s == null || exe == null) return null;
+    final server = !_plainKeys;
     final Process p;
     try {
-      p = await tools.start(exe, ['-s', s, 'shell']);
+      p = await tools.start(exe, ['-s', s, 'shell', if (server) keyServer]);
     } on ProcessException {
       return null;
     }
@@ -211,9 +230,13 @@ class DesktopAdb implements AdbBackend {
     p.exitCode.then((_) {
       if (_keys != p) return;
       _keys = null;
+      // Ended before it ever answered: it did not start.
+      if (_keysServer && !_keysAnswered) _plainKeys = true;
       _ran?.completeError(const ProcessException('adb', ['shell'], 'ended'));
       _ran = null;
     });
+    _keysServer = server;
+    _keysAnswered = false;
     return _keys = p;
   }
 

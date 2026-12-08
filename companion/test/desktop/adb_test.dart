@@ -189,51 +189,76 @@ void main() {
     expect(procs.live.last.killed, isTrue);
   });
 
-  test('keys go through one shell kept open, each line once the TV ran '
-      'it', () async {
+  const server = ['-s', '10.0.0.5:5555', 'shell', DesktopAdb.keyServer];
+  bool keyStream(List<String> a) =>
+      a.last == 'shell' || a.last == DesktopAdb.keyServer;
+
+  test('keys go to Ilona TV\'s KeyServer, one stream kept open, each line '
+      'once it ran', () async {
     final adb = await connected();
-    procs.hangs = (a) => a.last == 'shell';
+    procs.hangs = keyStream;
     procs.talk = (_) => 'k\n';
     expect(await adb.keys([22]), isTrue);
     expect(await adb.keys([23, 23, 23]), isTrue);
-    expect(ran(), [
-      ['-s', '10.0.0.5:5555', 'shell'],
-    ]);
+    expect(ran(), [server]);
     expect(procs.live.single.written, [
       'input keyevent 22 >/dev/null 2>&1; echo k\n',
       'input keyevent 23 23 23 >/dev/null 2>&1; echo k\n',
     ]);
   });
 
-  test(
-    'keys whose shell ends before the TV said it ran them are false',
-    () async {
-      final adb = await connected();
-      procs.hangs = (a) => a.last == 'shell';
-      final got = adb.keys([22]);
-      await Future<void>.delayed(Duration.zero);
-      procs.live.single.die();
-      expect(await got, isFalse);
-    },
-  );
+  test('a TV whose Ilona TV has no KeyServer gets the plain shell, from then '
+      'on', () async {
+    final adb = await connected();
+    procs.hangs = (a) => a.last == 'shell';
+    procs.talk = (_) => 'k\n';
+    expect(await adb.keys([22]), isTrue);
+    expect(await adb.keys([23]), isTrue);
+    expect(ran(), [
+      server,
+      ['-s', '10.0.0.5:5555', 'shell'],
+    ]);
+    expect(procs.live.last.written, [
+      'input keyevent 22 >/dev/null 2>&1; echo k\n',
+      'input keyevent 23 >/dev/null 2>&1; echo k\n',
+    ]);
+  });
+
+  test('keys whose stream ends before it said it ran them are false', () async {
+    final adb = await connected();
+    procs.hangs = keyStream;
+    procs.talk = (l) => l.contains(' 22 ') ? 'k\n' : null;
+    expect(await adb.keys([22]), isTrue);
+    final got = adb.keys([23]);
+    await Future<void>.delayed(Duration.zero);
+    procs.live.single.die();
+    expect(await got, isFalse);
+    expect(
+      ran(),
+      [server],
+      reason:
+          'a KeyServer that ran keys is no reason '
+          'for the plain shell',
+    );
+  });
 
   test('a key code outside Android\'s range is refused', () async {
     final adb = await connected();
-    procs.hangs = (a) => a.last == 'shell';
+    procs.hangs = keyStream;
     for (final code in [-1, 1000, 1 << 40]) {
       expect(await adb.keys([code]), isFalse, reason: '$code');
     }
     expect(procs.started, isEmpty);
   });
 
-  test('a shell that died gets one fresh one', () async {
+  test('a stream that died gets one fresh one', () async {
     final adb = await connected();
-    procs.hangs = (a) => a.last == 'shell';
+    procs.hangs = keyStream;
     procs.talk = (_) => 'k\n';
     expect(await adb.keys([19]), isTrue);
     procs.live.single.die();
     expect(await adb.keys([20]), isTrue);
-    expect(ran(), hasLength(2));
+    expect(ran(), [server, server]);
     expect(
       procs.live.last.written.last,
       'input keyevent 20 >/dev/null 2>&1; echo k\n',
@@ -286,7 +311,7 @@ void main() {
 
   test('close ends the key shell and disconnects', () async {
     final adb = await connected();
-    procs.hangs = (a) => a.last == 'shell';
+    procs.hangs = keyStream;
     procs.talk = (_) => 'k\n';
     await adb.keys([3]);
     final shell = procs.live.single;
@@ -372,7 +397,7 @@ void main() {
       final adb = Adb(make());
       expect(await adb.connect('10.0.0.5', 5555), AdbResult.ok);
       expect(await adb.knows('10.0.0.5'), isTrue);
-      procs.hangs = (a) => a.last == 'shell';
+      procs.hangs = keyStream;
       procs.talk = (_) => 'k\n';
       expect(await adb.send([RemoteKey.right]), isTrue);
       expect(

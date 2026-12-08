@@ -22,6 +22,11 @@ import java.util.concurrent.TimeoutException
 
 private class Unreachable(cause: Throwable) : IOException(cause)
 
+// Ilona TV's own key injector, run from its installed APK (tv.ilona.app.KeyServer); companion/lib/desktop/adb.dart
+// runs the same.
+private const val KEY_SERVER =
+    "p=\$(pm path tv.ilona.app | head -n 1); CLASSPATH=\${p#package:} exec app_process / tv.ilona.app.KeyServer"
+
 /** ADB to the TV with dadb, all of it off the main thread; answers go back on the main thread. State is main-thread only. */
 class Adb(private val dir: File) {
     private val pool = Executors.newCachedThreadPool()
@@ -30,6 +35,9 @@ class Adb(private val dir: File) {
     private var pending: Future<Dadb>? = null
     private var pendingAt = ""
     @Volatile private var keys: AdbShellStream? = null
+    @Volatile private var keysServer = false
+    @Volatile private var keysAnswered = false
+    @Volatile private var plainKeys = false
     // Not the instance's monitor: keyPair() holds that, and a key write can block on the socket.
     private val keyLock = Any()
 
@@ -90,8 +98,13 @@ class Adb(private val dir: File) {
             main.post {
                 if (answer is Dadb) {
                     if (pending === attempt) pending = null
-                    if (dadb !== answer) release(dadb)
+                    if (dadb !== answer) {
+                        release(dadb)
+                        plainKeys = false
+                    }
                     dadb = answer
+                    // Started now, so the first press does not wait for it.
+                    pool.execute { runCatching { synchronized(keyLock) { keyShell() } } }
                     result.success("ok")
                 } else {
                     result.success(answer)
@@ -132,38 +145,64 @@ class Adb(private val dir: File) {
         return AdbKeyPair.read(private, public)
     }
 
-    // One shell for every key: no stream to open per press. A press returns once the TV ran it, so presses made
-    // meanwhile go together in one `input`, whose start is what is slow on a TV.
-    // A shell that died (the TV's adbd restarted it) gets one fresh one before the keys fail.
+    // One stream for every key: no stream to open per press. A press returns once the TV ran it, so presses made
+    // meanwhile go together. The stream is Ilona TV's KeyServer, which injects in milliseconds; `input` starts a
+    // runtime per line, most of a second on a TV, so it is only for a TV whose Ilona TV has none.
+    // A stream that died (the TV's adbd restarted it) gets one fresh one before the keys fail.
     private fun keys(codes: List<Int>) {
         val cmd = "input keyevent ${codes.joinToString(" ")} >/dev/null 2>&1; echo k\n"
         synchronized(keyLock) {
-            val shell = try {
-                keyShell().also { it.write(cmd) }
-            } catch (e: Exception) {
-                dropKeys(keys)
-                keyShell().also { it.write(cmd) }
-            }
-            val done = pool.submit {
-                while (true) {
-                    when (val p = shell.read()) {
-                        is AdbShellPacket.StdOut -> if (p.payload.contains('k'.code.toByte())) break
-                        is AdbShellPacket.Exit -> throw IOException("shell ended")
-                        else -> {}
+            repeat(2) {
+                val shell = try {
+                    keyShell().also { it.write(cmd) }
+                } catch (e: Exception) {
+                    ended(keys)
+                    keyShell().also { it.write(cmd) }
+                }
+                val done = pool.submit {
+                    while (true) {
+                        when (val p = shell.read()) {
+                            is AdbShellPacket.StdOut -> if (p.payload.contains('k'.code.toByte())) break
+                            is AdbShellPacket.Exit -> throw Ended()
+                            else -> {}
+                        }
                     }
                 }
+                try {
+                    done.get(5, TimeUnit.SECONDS)
+                    keysAnswered = true
+                    return
+                } catch (e: ExecutionException) {
+                    if (!(e.cause is Ended && ended(shell))) {
+                        dropKeys(shell)
+                        throw e
+                    }
+                } catch (e: Exception) {
+                    done.cancel(true)
+                    dropKeys(shell)
+                    throw e
+                }
             }
-            try {
-                done.get(5, TimeUnit.SECONDS)
-            } catch (e: Exception) {
-                done.cancel(true)
-                dropKeys(shell)
-                throw e
-            }
+            throw Ended()
         }
     }
 
-    private fun keyShell() = keys ?: live().openShell("sh").also { keys = it }
+    private class Ended : IOException("shell ended")
+
+    private fun keyShell() = keys ?: live().openShell(if (plainKeys) "sh" else KEY_SERVER).also {
+        keys = it
+        keysServer = !plainKeys
+        keysAnswered = false
+    }
+
+    // A KeyServer that ended before it ever answered did not start: an Ilona TV without one, or an Android it does
+    // not run on. The plain shell from then on; true when that is new, and the keys can go again.
+    private fun ended(shell: AdbShellStream?): Boolean {
+        val fallBack = shell != null && keys === shell && keysServer && !keysAnswered
+        if (fallBack) plainKeys = true
+        dropKeys(shell)
+        return fallBack
+    }
 
     private fun dropKeys(shell: AdbShellStream?) {
         if (keys === shell) keys = null
